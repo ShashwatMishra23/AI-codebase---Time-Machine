@@ -4,7 +4,8 @@ from git.exc import BadName
 
 REPOS_DIR = "repos"
 
-def create_repo_object(repo_name:str)->Repo:
+#to create repo object using repo name
+def create_repo_object(repo_name:str)->Repo: 
     repo_path = os.path.join(REPOS_DIR,repo_name)
 
     if not os.path.exists(repo_path):
@@ -14,7 +15,8 @@ def create_repo_object(repo_name:str)->Repo:
 
     return repo
 
-def clone_repo(url:str)->str:
+#to clone repo into the repos folder
+def clone_repo(url:str)->str:#
 
     repo_name = url.split("/")[-1].replace(".git","")
     repo_path = os.path.join(REPOS_DIR,repo_name)
@@ -26,6 +28,7 @@ def clone_repo(url:str)->str:
             raise FileNotFoundError("invalid url")
     return repo_name
 
+#to get all the commits made for a repo
 def get_commits(repo_name:str)->list[dict]:
     
     repo = create_repo_object(repo_name)
@@ -43,6 +46,7 @@ def get_commits(repo_name:str)->list[dict]:
 
     return commits
 
+#to get a specific commit in a repo using hash code 
 def get_single_commit(repo_name:str,commit_hash:str)->dict:
     
     repo = create_repo_object(repo_name)
@@ -58,6 +62,7 @@ def get_single_commit(repo_name:str,commit_hash:str)->dict:
     except(BadName):
         raise FileNotFoundError(f"hash {commit_hash} not found")
 
+#to get all the files inside repo recursively
 def get_files(repo_name:str)->list[str]:
     
     repo = create_repo_object(repo_name)
@@ -69,7 +74,8 @@ def get_files(repo_name:str)->list[str]:
     ]
 
     return tracked_files
-    
+
+#to get all the contents of a specific file  
 def get_file_content(repo_name:str,file_path:str)->str:
     repo = create_repo_object(repo_name)
     repo_root:str = os.path.abspath(repo.working_tree_dir)
@@ -86,7 +92,8 @@ def get_file_content(repo_name:str,file_path:str)->str:
     
     return content
 
-def get_commit_delta(repo_name:str,commit_hash:str):
+#to get delta for between a child and immediate parent, if parent doesnt exist just returns all changes made in the initial commit
+def get_parent_delta(repo_name:str,commit_hash:str)->dict:
     repo = create_repo_object(repo_name)
     commit = repo.commit(commit_hash)
 
@@ -132,3 +139,6 @@ def get_commit_delta(repo_name:str,commit_hash:str):
         "message":commit.message,
         "files":files
     }
+
+# def Diff_to_Parsed_Files(diff:str)->dict[ParsedFile]:
+#     repo = create_repo_object(diff)

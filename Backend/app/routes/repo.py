@@ -1,5 +1,5 @@
 from fastapi import APIRouter,HTTPException
-from ..services.git_parser import clone_repo,get_commits,get_single_commit,get_files,get_file_content
+from ..services.git_parser import clone_repo,get_commits,get_single_commit,get_files,get_file_content,get_parent_delta
 
 router = APIRouter(prefix="/repo")
 
@@ -37,3 +37,9 @@ def getFileContent(repo_name:str,file_path:str):
     except FileNotFoundError as e:
         raise HTTPException(status_code=404,detail=str(e))
         
+@router.get("/{repo_name}/{commit_hash}/getdelta")
+def getParentDelta(repo_name:str,commit_hash:str)->dict:
+    try:
+        return get_parent_delta(repo_name,commit_hash)
+    except FileNotFoundError as e:
+        raise HTTPException(status_code=404,detail=str(e))
