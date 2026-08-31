@@ -8,4 +8,6 @@ class Chunk(BaseModel):
     new_start: int
     new_count: int
     content: str
+    # commit_hash: str
+    # commit_message: str
 
