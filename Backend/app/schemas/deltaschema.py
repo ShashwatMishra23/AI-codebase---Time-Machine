@@ -3,6 +3,11 @@ from typing import Literal
 from sqlmodel import SQLModel
 
 
+class Delta(SQLModel):
+    commit_hash:str
+    commit_message:str
+    files:list[dict]
+
 class ParsedLine(SQLModel):
     change_type: Literal["added","unchanged","removed"]
     old_line:int|None
@@ -23,6 +28,6 @@ class ParsedFile(SQLModel):
 
 class ParsedCommit(SQLModel):
     commit_hash:str
-    message:str
+    commit_message:str
     files:list[ParsedFile]
 

@@ -1,6 +1,7 @@
 from git import Repo
 import os
 from git.exc import BadName
+from app.schemas.deltaschema import Delta
 
 REPOS_DIR = "repos"
 
@@ -93,23 +94,23 @@ def get_file_content(repo_name:str,file_path:str)->str:
     return content
 
 #to get delta for between a child and immediate parent, if parent doesnt exist just returns all changes made in the initial commit
-def get_parent_delta(repo_name:str,commit_hash:str)->dict:
+def get_parent_delta(repo_name:str,commit_hash:str)->Delta:
     repo = create_repo_object(repo_name)
     commit = repo.commit(commit_hash)
 
     if not commit.parents:
         patch = repo.git.show(commit.hexsha)
-        return {
-            "hash":commit.hexsha,
-            "message":commit.message.strip(),
-            "files": [
+        return Delta(
+            commit_hash=commit.hexsha,
+            commit_message=commit.message.strip(),
+            files= [
                 {
                     "path": None,
                     "change_type": "Initial Commit",
                     "patch": patch
                 }
             ]
-        }
+        )
     
     parent = commit.parents[0]
     diffs = parent.diff(commit)
@@ -134,11 +135,11 @@ def get_parent_delta(repo_name:str,commit_hash:str)->dict:
             }
         )
     
-    return {
-        "commit":commit,
-        "message":commit.message,
-        "files":files
-    }
+    return Delta(
+        commit_hash=commit.hexsha,
+        commit_message=commit.message,
+        files=files
+    )
 
 # def Diff_to_Parsed_Files(diff:str)->dict[ParsedFile]:
 #     repo = create_repo_object(diff)

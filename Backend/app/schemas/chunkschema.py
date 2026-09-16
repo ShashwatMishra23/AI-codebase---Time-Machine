@@ -8,6 +8,7 @@ class Chunk(BaseModel):
     new_start: int
     new_count: int
     content: str
-    # commit_hash: str
-    # commit_message: str
+    #this is the chunk metadata to tell where the change occured exactly
+    commit_message:str
+    commit_hash:str
 
