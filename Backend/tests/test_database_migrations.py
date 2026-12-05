@@ -4,14 +4,27 @@ from unittest import TestCase
 
 from alembic import command
 from alembic.runtime.migration import MigrationContext
+from fastapi.testclient import TestClient
 from sqlmodel import Session, create_engine
 
+from app.main import create_app
 from app.schemas.Repository import Repository
 from app.schemas.index_records import IndexedChunk, RepositoryIndex
 from database_fixture import migration_config, upgrade_database
 
 
 class DatabaseMigrationTest(TestCase):
+    def test_health_requires_a_migrated_database(self):
+        root = Path(self.enterContext(TemporaryDirectory()))
+        database_url = f"sqlite:///{(root / 'index.db').as_posix()}"
+
+        with TestClient(create_app(database_url)) as client:
+            self.assertEqual(client.get("/healthz").status_code, 503)
+            upgrade_database(database_url)
+            response = client.get("/healthz")
+            self.assertEqual(response.status_code, 200, response.text)
+            self.assertEqual(response.json(), {"status": "ok"})
+
     def test_upgrade_adopts_the_existing_schema_and_preserves_indexed_chunks(self):
         root = Path(self.enterContext(TemporaryDirectory()))
         database_url = f"sqlite:///{(root / 'legacy.db').as_posix()}"

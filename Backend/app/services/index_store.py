@@ -2,7 +2,7 @@ import os
 from pathlib import Path
 
 from dotenv import dotenv_values
-from sqlalchemy import URL, make_url, update
+from sqlalchemy import URL, func, make_url, or_, update
 from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, create_engine, select
 
@@ -54,6 +54,10 @@ class IndexStore:
     def checkpoint(self, repo_id: str) -> RepositoryIndex | None:
         with self._session() as session:
             return session.get(RepositoryIndex, repo_id)
+
+    def check_health(self) -> None:
+        with self._session() as session:
+            session.exec(select(RepositoryIndex.repository_id).limit(1)).first()
 
     def register(self, repo_id: str, source: str) -> RepositoryIndex:
         try:
@@ -113,6 +117,23 @@ class IndexStore:
                 .distinct()
             ).all())
 
+    def path_additions(self, repo_id: str, path: str) -> dict[str, list[str]]:
+        file_path = IndexedChunk.payload["file_path"].as_string()
+        statement = (
+            select(IndexedChunk.commit_hash, file_path)
+            .where(
+                IndexedChunk.repository_id == repo_id,
+                IndexedChunk.payload["change_type"].as_string() == "added",
+                or_(file_path == path, func.substr(file_path, 1, len(path) + 1) == path + "/"),
+            )
+            .distinct()
+        )
+        additions: dict[str, list[str]] = {}
+        with self._session() as session:
+            for commit, file in session.exec(statement):
+                additions.setdefault(commit, []).append(file)
+        return additions
+
     def matching_commits(self, repo_id: str, prefix: str) -> list[str]:
         with self._session() as session:
             return list(session.exec(
@@ -123,13 +144,16 @@ class IndexStore:
             ).all())
 
     def commit_chunks(
-        self, repo_id: str, commit_hash: str, file_paths: tuple[str, ...], limit: int
+        self, repo_id: str, commit_hash: str, file_paths: tuple[str, ...], limit: int | None,
+        *, content_contains: str | None = None,
     ) -> list[dict]:
         statement = select(IndexedChunk.payload).where(
             IndexedChunk.repository_id == repo_id, IndexedChunk.commit_hash == commit_hash
         )
         if file_paths:
             statement = statement.where(IndexedChunk.payload["file_path"].as_string().in_(file_paths))
+        if content_contains is not None:
+            statement = statement.where(IndexedChunk.payload["content"].as_string().contains(content_contains, autoescape=True))
         with self._session() as session:
             return list(session.exec(statement.order_by(IndexedChunk.position).limit(limit)).all())
 

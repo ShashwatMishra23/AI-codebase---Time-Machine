@@ -2,6 +2,8 @@
 
 A React workspace for indexing a repository, asking questions about its history, and browsing cited diffs. Repositories and chat history are saved in this browser.
 
+For the full stack, follow the [Docker Compose setup](../README.md#run-with-docker) and open [the app on port 8081](http://127.0.0.1:8081).
+
 ## Run locally
 
 Start the [FastAPI backend and PostgreSQL](../README.md#run-from-a-clean-checkout). Then run these commands from `Frontend` with Node.js 22.12 or newer.

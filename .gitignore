@@ -1,2 +1,5 @@
-# Root configuration containing credentials
-/.env
+# Local environment files may contain secrets.
+.env
+.env.*
+!.env.example
+!.env.*.example

@@ -22,6 +22,11 @@ def create_app(database_url: URL | str | None = None) -> FastAPI:
 
     app = FastAPI(lifespan=lifespan)
 
+    @app.get("/healthz", include_in_schema=False)
+    def health(request: Request) -> dict[str, str]:
+        request.app.state.indexer.store.check_health()
+        return {"status": "ok"}
+
     @app.exception_handler(SQLAlchemyError)
     @app.exception_handler(IndexDatabaseUnavailable)
     async def database_unavailable(request: Request, error: Exception) -> JSONResponse:

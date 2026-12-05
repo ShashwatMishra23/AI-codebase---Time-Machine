@@ -3,7 +3,7 @@ import {
   ArrowLeft, ArrowUpRight, BookOpen, Check, ChevronDown, CircleAlert, FolderGit2,
   GitBranch, Github, LoaderCircle, Menu, MessageSquare, Plus, RefreshCw, X,
 } from 'lucide-react';
-import { api, repositoryFromInput, SAMPLE_REPOSITORY } from './api.js';
+import { api, askPayload, repositoryFromInput, SAMPLE_REPOSITORY } from './api.js';
 import { Composer, Message, Thinking, Welcome } from './Chat.jsx';
 
 const storageKey = 'git-summariser-workspace-v1';
@@ -379,18 +379,14 @@ export default function App() {
           results,
         };
       } else {
-        const answer = await api.ask(repo.id, {
-          question: text,
-          ...(filters.file_path.trim() && { file_path: filters.file_path.trim() }),
-          ...(commit && { commit_hash: commit }),
-        });
+        const answer = await api.ask(repo.id, askPayload(text, filters, messages));
         reply = { text: answer.answer, citations: answer.citations };
       }
     } catch (error) {
       reply = {
         kind: 'error',
         text: error.message,
-        searchQuery: selectedMode === 'ask' && [502, 503].includes(error.status) ? text : undefined,
+        searchQuery: selectedMode === 'ask' && [502, 503, 504].includes(error.status) ? text : undefined,
       };
     } finally {
       const message = { id: crypto.randomUUID(), role: 'assistant', ...reply };

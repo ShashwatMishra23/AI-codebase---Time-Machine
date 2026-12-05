@@ -1,5 +1,6 @@
 import os
 import re
+from datetime import datetime
 from hashlib import sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -121,6 +122,17 @@ def get_single_commit(repo_name: str, commit_hash: str) -> dict:
             "date": commit.committed_datetime.isoformat(),
             "message": commit.message.strip(),
         }
+
+
+def get_commit_dates(repo_name: str, commit_hashes: list[str]) -> dict[str, datetime]:
+    dates = {}
+    with create_repo_object(repo_name) as repo:
+        for commit_hash in commit_hashes:
+            try:
+                dates[commit_hash] = repo.commit(commit_hash).committed_datetime
+            except (BadName, BadObject, ValueError):
+                continue
+    return dates
 
 
 def get_files(repo_name: str) -> list[str]:

@@ -34,7 +34,7 @@ class RepositoryAnswersTest(TestCase):
         ))
 
         with Repo.init(self.repos / self.alpha_id, mkdir=True) as repo:
-            self.commit_file(
+            self.login_added = self.commit_file(
                 repo, "src/login.py",
                 'def check(user):\n    allowed = True\n    record_access()\n    reason = "always"\n    return allowed\n',
                 "Initial login",
@@ -84,7 +84,8 @@ class RepositoryAnswersTest(TestCase):
         self.assertEqual(str(request.url), "https://answers.example.invalid/v1/responses")
         self.assertEqual(request.headers["Authorization"], "Bearer fixture-key")
         payload = json.loads(request.content)
-        context = json.loads(payload["input"][1]["content"])
+        self.assertEqual(payload["instructions"], answer_model.INSTRUCTIONS)
+        context = json.loads(payload["input"][0]["content"])
         self.assertFalse(payload["store"])
         self.assertEqual(
             payload["text"]["format"]["schema"]["properties"]["citation_ids"]["items"]["enum"],
@@ -157,3 +158,132 @@ class RepositoryAnswersTest(TestCase):
         self.assertEqual(result["status"], "insufficient_evidence")
         self.assertEqual(result["citations"], [])
         self.assertNotIn("Unverified change", result["answer"])
+
+    def test_provider_can_return_verified_source_ids_without_inline_markers(self):
+        self.reply = {"status": "answered", "answer": "The login validates the user.", "citation_ids": ["E1"]}
+        result = self.ask("What changed?", commit_hash=self.alpha_commit, file_path="src/login.py")
+        self.assertEqual(result["status"], "answered")
+        self.assertEqual(result["answer"], "The login validates the user. [E1]")
+        self.assertEqual([citation["id"] for citation in result["citations"]], ["E1"])
+
+        self.reply["citation_ids"] = ["E99"]
+        result = self.ask("What changed?", commit_hash=self.alpha_commit, file_path="src/login.py")
+        self.assertEqual(result["status"], "insufficient_evidence")
+        self.assertEqual(result["citations"], [])
+
+    def test_slow_answer_provider_uses_configured_timeout_and_returns_504(self):
+        with (
+            patch.dict(os.environ, {"ANSWER_MODEL_TIMEOUT_SECONDS": "90"}),
+            patch.object(answer_model.httpx, "post", side_effect=httpx.ReadTimeout("timed out")) as post,
+        ):
+            response = self.client.post(f"/repo/{self.alpha_id}/ask", json={
+                "question": "What changed?", "commit_hash": self.alpha_commit,
+            })
+        self.assertEqual(post.call_args.kwargs["timeout"], 90)
+        self.assertEqual(response.status_code, 504)
+        self.assertIn("took too long", response.json()["detail"])
+
+    def test_keyword_question_prefers_direct_evidence_matches(self):
+        self.ask("config")
+        context = self.calls[-1]
+        self.assertIn("changes related to 'config'", context["question"])
+        self.assertEqual({item["file_path"] for item in context["evidence"]}, {"config.py"})
+
+    def test_direct_commit_summary_uses_index_if_provider_cannot_answer(self):
+        question = f"what did the commit {self.alpha_commit[:7]} add"
+        self.reply = {"status": "insufficient_evidence", "answer": "", "citation_ids": []}
+        with self.subTest(provider="insufficient evidence"):
+            result = self.ask(question)
+            self.assertEqual(result["status"], "answered")
+            self.assertIn("Validate login", result["answer"])
+            self.assertIn("src/login.py [E1]", result["answer"])
+            citation, = result["citations"]
+            self.assertEqual(citation["commit_hash"], self.alpha_commit)
+            self.assertEqual(citation["new_lines"], [{"start": 2, "end": 2}, {"start": 4, "end": 4}])
+
+        with patch.object(answer_model.httpx, "post", side_effect=httpx.ReadTimeout("timed out")):
+            self.assertEqual(self.ask(question), result)
+
+        missing = self.ask(f"what did the commit {self.beta_commit[:7]} add")
+        self.assertEqual(missing["status"], "insufficient_evidence")
+        self.assertEqual(missing["citations"], [])
+
+    def test_why_follow_up_queries_the_selected_commit_and_reports_an_unverified_reason(self):
+        self.reply = {"status": "insufficient_evidence", "answer": "", "citation_ids": []}
+        result = self.ask("why was it changed", commit_hash=self.alpha_commit)
+        self.assertEqual(result["status"], "insufficient_evidence")
+        self.assertIn(self.alpha_commit[:7], result["answer"])
+        self.assertIn("couldn't verify why", result["answer"])
+        self.assertEqual(result["citations"], [])
+        self.assertEqual({source["commit_hash"] for source in self.calls[-1]["evidence"]}, {self.alpha_commit})
+        self.query_embed.assert_not_called()
+
+        self.reply = {"status": "answered", "answer": "The author wanted stronger validation [E1].", "citation_ids": ["E1"]}
+        self.assertEqual(self.ask("why was it changed", commit_hash=self.alpha_commit), result)
+        self.reply["answer"] = 'The author wrote "prevent duplicate logins" [E1].'
+        self.assertEqual(self.ask("why was it changed", commit_hash=self.alpha_commit), result)
+
+        with patch.object(answer_model.httpx, "post", side_effect=httpx.ReadTimeout("timed out")):
+            self.assertEqual(self.ask("why was it changed", commit_hash=self.alpha_commit), result)
+
+    def test_date_of_file_or_directory_addition_comes_from_indexed_git_history(self):
+        date = git_parser.get_single_commit(self.alpha_id, self.login_added)["date"][:10]
+        for question in ("when was the SRC added", "When was `login.py` first introduced?"):
+            with self.subTest(question=question):
+                result = self.ask(question)
+                self.assertEqual(result["status"], "answered")
+                self.assertIn(date, result["answer"])
+                citation, = result["citations"]
+                self.assertEqual(citation["commit_hash"], self.login_added)
+                self.assertEqual(citation["file_path"], "src/login.py")
+                self.assertTrue(citation["new_lines"])
+        self.assertFalse(self.calls)
+        self.query_embed.assert_not_called()
+
+    def test_frontend_date_prefers_added_entry_point_over_configuration(self):
+        with Repo(self.repos / self.alpha_id) as repo:
+            frontend = Path(repo.working_dir) / "Frontend"
+            (frontend / "src").mkdir(parents=True)
+            (frontend / ".gitignore").write_text("dist/\n", encoding="utf-8")
+            (frontend / "src/main.jsx").write_text(
+                "import { createRoot } from 'react-dom/client';\ncreateRoot(root).render(<App />);\n", encoding="utf-8"
+            )
+            repo.index.add(["Frontend/.gitignore", "Frontend/src/main.jsx"])
+            commit = repo.index.commit("Add UI", author=self.actor, committer=self.actor).hexsha
+        self.assertEqual(self.client.post(f"/repo/{self.alpha_id}/index/refresh").status_code, 202)
+
+        for question in (
+            "When was the frontend first introduced?",
+            "What date did the React UI first appear in this repository?",
+            "Which commit introduced the React frontend, and on what date?",
+        ):
+            with self.subTest(question=question):
+                result = self.ask(question)
+                self.assertEqual(result["status"], "answered")
+                citation, = result["citations"]
+                self.assertEqual(citation["commit_hash"], commit)
+                self.assertEqual(citation["file_path"], "Frontend/src/main.jsx")
+                self.assertEqual(citation["new_lines"], [{"start": 1, "end": 2}])
+        self.assertFalse(self.calls)
+
+    def test_route_lookup_cites_only_the_changed_declaration(self):
+        with Repo(self.repos / self.alpha_id) as repo:
+            commit = self.commit_file(
+                repo, "src/routes.py", '# Routes\n@router.get("/health")\ndef health():\n    return "ok"\n',
+                "Add health endpoint",
+            )
+        self.assertEqual(self.client.post(f"/repo/{self.alpha_id}/index/refresh").status_code, 202)
+        result = self.ask(f"Which file defines the health route added in commit {commit[:7]}?")
+        self.assertEqual(result["status"], "answered")
+        citation, = result["citations"]
+        self.assertEqual(citation["commit_hash"], commit)
+        self.assertEqual(citation["file_path"], "src/routes.py")
+        self.assertEqual(citation["new_lines"], [{"start": 2, "end": 2}])
+        self.assertEqual(citation["old_lines"], [])
+        self.assertFalse(self.calls)
+
+    def test_model_cannot_support_a_named_file_with_only_a_different_files_citation(self):
+        self.reply = {"status": "answered", "answer": "The change is in config.py [E1].", "citation_ids": ["E1"]}
+        result = self.ask("What changed?", commit_hash=self.alpha_commit)
+        self.assertEqual(result["status"], "insufficient_evidence")
+        self.assertFalse(result["citations"])

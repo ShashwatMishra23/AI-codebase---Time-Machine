@@ -2,6 +2,30 @@
 
 Git Summariser indexes Git commit diffs and answers questions about a repository's history. Answers cite the commit, file, and changed lines so you can check the evidence yourself.
 
+## Run with Docker
+
+From the project root, copy `.env.example` to `.env` if you have no `.env` yet. Keep the existing PostgreSQL settings when reusing a database volume. Set `OPENAI_API_KEY` if you want to use OpenAI for cited answers.
+
+~~~sh
+docker compose up --build -d --wait
+~~~
+
+Open the [React app](http://127.0.0.1:8081) or [Swagger UI](http://127.0.0.1:8081/docs). The frontend serves both through a single port. Set `APP_PORT` in `.env` if port 8081 is occupied.
+
+FastAPI applies database migrations before accepting requests. Compose stores PostgreSQL data, Git checkouts, and downloaded model weights in named volumes. If a repository was indexed using the native backend, upload the same URL from the Docker app to restore its checkout and reuse the saved index.
+
+Use `docker compose ps` to check service health and `docker compose down` to stop the stack while keeping its data.
+
+### Use a free local model
+
+Use the local-model Compose override to run Qwen2.5-1.5B-Instruct on your machine with llama.cpp. It downloads the public Q4_K_M weights from Hugging Face on first start and caches them in a Docker volume. The weights are about 1.12 GB. Answer generation runs locally and needs no OpenAI or Hugging Face key. [Model card](https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF)
+
+~~~sh
+docker compose -f compose.yaml -f compose.local-model.yaml up --build -d --wait --wait-timeout 360
+~~~
+
+Open the same [React app](http://127.0.0.1:8081) and use **Ask**. Indexing and citations use the same repository data. Keep any provider keys in the root `.env` or in deployment secrets. Public `.env.example` files should contain placeholders only.
+
 ## Run from a clean checkout
 
 You'll need Python 3.13, Git, and Docker with Compose. The first indexing run downloads the MiniLM embedding model. Live answers also require an OpenAI API key.
@@ -31,7 +55,7 @@ To enable live answers, set `OPENAI_API_KEY` in the root `.env`. The default pro
 
 ## Try it in Swagger
 
-Open [Swagger UI](http://127.0.0.1:8000/docs). Expand each endpoint, click **Try it out**, enter the values, and click **Execute**.
+Open [Swagger UI for Docker](http://127.0.0.1:8081/docs) or [Swagger UI for the native backend](http://127.0.0.1:8000/docs). Expand each endpoint, click **Try it out**, enter the values, and click **Execute**.
 
 1. **Upload.** Use `POST /repo/upload` with the [public simplecalculator repository](https://github.com/KasRoudra/simplecalculator) in the `url` field. Copy the returned `repo-…` ID. Use that ID in `repo_name` for the remaining calls.
 2. **Index.** Call `POST /repo/{repo_name}/index`, then poll `GET /repo/{repo_name}/index` until the response says `ready` and `chunk_count` is greater than zero. The initial build covers up to 100 recent commits.
@@ -48,7 +72,7 @@ Open [Swagger UI](http://127.0.0.1:8000/docs). Expand each endpoint, click **Try
 
    Expect `status: "answered"`. The citation should include line 22 in `new_lines`. Open `commit_url` to check that line in the GitHub diff. To check the fallback, submit `{"question":"What changed in this file?","file_path":"missing.py"}`. Expect `insufficient_evidence` and an empty citation list.
 
-5. **Restart.** Stop Uvicorn with **Ctrl+C** and run the same start command. Repeat the search or question with the same ID. The backend rebuilds FAISS from stored vectors.
+5. **Restart.** Run `docker compose restart backend` from the root for Docker. For the native backend, stop Uvicorn with **Ctrl+C** and run the same start command. After the backend is ready, repeat the search or question with the same ID. The backend rebuilds FAISS from stored vectors.
 6. **Refresh.** Record `chunk_count` from the status endpoint. Call `POST /repo/{repo_name}/index/refresh`, wait for `ready`, and repeat. If the repository has no new commits, the count stays the same. The automated test also adds a commit and verifies that it appears exactly once.
 
 ## Run the tests

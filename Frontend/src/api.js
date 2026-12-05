@@ -34,6 +34,18 @@ async function request(path, { signal, method = 'GET', data } = {}) {
 
 const repoPath = (id) => '/repo/' + encodeURIComponent(id);
 
+export function askPayload(question, filters, messages) {
+  const file = filters.file_path.trim();
+  let commit = filters.commit_hash.trim();
+  const followUp = /^(?:and\s+)?(?:why|how|what|when|where|who)\b.*\b(?:it|(?:this|that) (?:change|commit)|(?:these|those) changes)\b/i;
+  if (!commit && followUp.test(question) && !/\b[0-9a-f]{7,64}\b/i.test(question)) {
+    const previous = messages.findLast((message) => message.role === 'assistant' && message.kind !== 'error');
+    const commits = new Set(previous?.citations?.map((citation) => citation.commit_hash));
+    if (commits.size === 1) [commit] = commits;
+  }
+  return { question, ...(file && { file_path: file }), ...(commit && { commit_hash: commit }) };
+}
+
 export const api = {
   async check(signal) {
     const schema = await request('/openapi.json', { signal });

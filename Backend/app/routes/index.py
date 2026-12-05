@@ -4,7 +4,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, R
 
 from app.schemas.answer_schema import RepositoryAnswer, RepositoryQuestion
 from app.schemas.index_schema import IndexStatus, SearchResult
-from app.services.answer_model import AnswerModelError, AnswerModelUnavailable
+from app.services.answer_model import AnswerModelError, AnswerModelTimeout, AnswerModelUnavailable
 from app.services.git_parser import create_repo_object
 from app.services.repository_answers import answer_repository_question
 from app.services.repository_indexer import INDEX_COMMIT_LIMIT, RepositoryIndexer
@@ -82,6 +82,8 @@ def ask_repository(
         answer = answer_repository_question(repo_name, question, indexer)
     except AnswerModelUnavailable as error:
         raise HTTPException(status_code=503, detail=str(error)) from error
+    except AnswerModelTimeout as error:
+        raise HTTPException(status_code=504, detail=str(error)) from error
     except AnswerModelError as error:
         raise HTTPException(status_code=502, detail=str(error)) from error
     if answer is None:
