@@ -1,8 +1,7 @@
+from codecs import escape_decode
 import re
-import shlex
 
 from app.schemas.deltaschema import ParsedFile, ParsedHunk, ParsedLine
-
 
 HUNK_REGEX = re.compile(
     r"^@@ -(?P<old_start>\d+)(?:,(?P<old_count>\d+))? "
@@ -19,13 +18,22 @@ def _remove_git_prefix(path: str) -> str:
 
 
 def _parse_git_path(value: str) -> str:
-    """Parse paths safely, including paths containing spaces."""
-    parts = shlex.split(value.strip())
+    """Decode a Git path, whose quotes and escapes follow C conventions."""
+    if value.startswith('"') and value.endswith('"'):
+        return escape_decode(value[1:-1].encode("utf-8"))[0].decode("utf-8", "replace")
+    return value
 
-    if not parts:
-        raise ValueError(f"Invalid Git path: {value!r}")
 
-    return _remove_git_prefix(parts[0])
+def _path_from_same_name_header(header: str) -> str:
+    # Sections without ---/+++ or rename metadata use the same path on both sides.
+    midpoint = len(header) // 2
+    if header[midpoint] != " ":
+        raise ValueError(f"Invalid diff file paths: {header}")
+    old_path = _parse_git_path(header[:midpoint])
+    new_path = _parse_git_path(header[midpoint + 1:])
+    if not old_path.startswith("a/") or not new_path.startswith("b/") or old_path[2:] != new_path[2:]:
+        raise ValueError(f"Invalid diff file paths: {header}")
+    return new_path[2:]
 
 
 def parse_diff(diff: str) -> list[ParsedFile]:
@@ -36,6 +44,7 @@ def parse_diff(diff: str) -> list[ParsedFile]:
 
     current_file: ParsedFile | None = None
     current_hunk: ParsedHunk | None = None
+    file_header = ""
 
     old_line = 0
     new_line = 0
@@ -59,24 +68,20 @@ def parse_diff(diff: str) -> list[ParsedFile]:
             return
 
         save_current_hunk()
+        if not current_file.path:
+            current_file.path = _path_from_same_name_header(file_header)
         files.append(current_file)
         current_file = None
 
-    for line in diff.splitlines():
+    for line in diff.split("\n"):
 
         # Start of another file
         if line.startswith("diff --git "):
             save_current_file()
 
-            parts = shlex.split(line)
-
-            if len(parts) < 4:
-                raise ValueError(f"Invalid diff header: {line}")
-
-            new_path = _remove_git_prefix(parts[3])
-
+            file_header = line.removeprefix("diff --git ")
             current_file = ParsedFile(
-                path=new_path,
+                path="",
                 change_type="modified",
                 hunks=[],
             )
@@ -186,23 +191,30 @@ def parse_diff(diff: str) -> list[ParsedFile]:
             )
             continue
 
+        if line.startswith("copy to "):
+            current_file.change_type = "added"
+            current_file.path = _parse_git_path(line.removeprefix("copy to "))
+            continue
+
         # /dev/null as the old path means the file was added
         if line.startswith("--- "):
-            old_path = line.removeprefix("--- ").strip()
+            old_path = line.removeprefix("--- ").removesuffix("\t")
 
             if old_path == "/dev/null":
                 current_file.change_type = "added"
+            else:
+                current_file.path = _remove_git_prefix(_parse_git_path(old_path))
 
             continue
 
         # /dev/null as the new path means the file was deleted
         if line.startswith("+++ "):
-            new_path = line.removeprefix("+++ ").strip()
+            new_path = line.removeprefix("+++ ").removesuffix("\t")
 
             if new_path == "/dev/null":
                 current_file.change_type = "removed"
             else:
-                current_file.path = _parse_git_path(new_path)
+                current_file.path = _remove_git_prefix(_parse_git_path(new_path))
 
             continue
 

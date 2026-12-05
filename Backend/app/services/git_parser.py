@@ -1,145 +1,150 @@
-from git import Repo
 import os
-from git.exc import BadName
+import re
+from hashlib import sha256
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from git import NULL_TREE, Repo
+from git.exc import BadName, BadObject, GitCommandError, InvalidGitRepositoryError
+
 from app.schemas.deltaschema import Delta
 
 REPOS_DIR = "repos"
 
-#to create repo object using repo name
-def create_repo_object(repo_name:str)->Repo: 
-    repo_path = os.path.join(REPOS_DIR,repo_name)
 
-    if not os.path.exists(repo_path):
-        raise FileNotFoundError(f"{repo_name} doesnt exist")
-
-    repo = Repo(repo_path)
-
-    return repo
-
-#to clone repo into the repos folder
-def clone_repo(url:str)->str:#
-
-    repo_name = url.split("/")[-1].replace(".git","")
-    repo_path = os.path.join(REPOS_DIR,repo_name)
-    os.makedirs(REPOS_DIR,exist_ok=True)
-    if not os.path.exists(repo_path):
-        try:
-            Repo.clone_from(url,repo_path)
-        except Exception:
-            raise FileNotFoundError("invalid url")
-    return repo_name
-
-#to get all the commits made for a repo
-def get_commits(repo_name:str)->list[dict]:
-    
-    repo = create_repo_object(repo_name)
-
-    commits = [
-        {
-            "hash": commit.hexsha,
-            "author": commit.author.name,
-            "email": commit.author.email,
-            "date": commit.committed_datetime.isoformat(),
-            "message": commit.message.strip(),
-        }
-        for commit in repo.iter_commits()
-    ]
-
-    return commits
-
-#to get a specific commit in a repo using hash code 
-def get_single_commit(repo_name:str,commit_hash:str)->dict:
-    
-    repo = create_repo_object(repo_name)
-
+def create_repo_object(repo_name: str) -> Repo:
+    root = Path(REPOS_DIR).resolve()
+    if not repo_name or repo_name in {".", ".."} or any(c in repo_name for c in "/\\:"):
+        raise FileNotFoundError(f"Repository '{repo_name}' not found")
+    repo_path = (root / repo_name).resolve()
+    if repo_path.parent != root or not repo_path.is_dir():
+        raise FileNotFoundError(f"Repository '{repo_name}' not found")
     try:
-        commit = repo.commit(commit_hash)
+        return Repo(repo_path)
+    except InvalidGitRepositoryError as e:
+        raise FileNotFoundError(f"Repository '{repo_name}' not found") from e
+
+
+def clone_repo(url: str) -> str:
+    source = url.strip()
+    if not source:
+        raise FileNotFoundError("Repository source is empty")
+    if os.path.exists(source):
+        source = Path(source).resolve().as_posix()
+
+    repo_id = "repo-" + sha256(source.encode("utf-8")).hexdigest()
+    root = Path(REPOS_DIR).resolve()
+    root.mkdir(parents=True, exist_ok=True)
+    checkout = root / repo_id
+    if not checkout.exists():
+        with TemporaryDirectory(dir=root) as temp_dir:
+            staged_checkout = Path(temp_dir) / "checkout"
+            try:
+                with Repo.clone_from(source, staged_checkout):
+                    pass
+            except GitCommandError as e:
+                raise FileNotFoundError("Unable to clone repository from the supplied source") from e
+            try:
+                staged_checkout.rename(checkout)
+            except OSError:
+                if not checkout.is_dir():
+                    raise
+                # A concurrent clone may have published the checkout first.
+    with create_repo_object(repo_id) as repo:
+        origin = repo.remotes.origin.url if "origin" in repo.remotes else None
+        if origin != source:
+            raise FileNotFoundError(f"Repository '{repo_id}' has an unexpected origin")
+    return repo_id
+
+
+def get_commits(repo_name: str, max_count: int | None = None) -> list[dict]:
+    with create_repo_object(repo_name) as repo:
+        if not repo.head.is_valid():
+            return []
+        return [
+            {
+                "hash": commit.hexsha,
+                "author": commit.author.name,
+                "email": commit.author.email,
+                "date": commit.committed_datetime.isoformat(),
+                "message": commit.message.strip(),
+            }
+            for commit in repo.iter_commits(max_count=max_count)
+        ]
+
+
+def get_single_commit(repo_name: str, commit_hash: str) -> dict:
+    with create_repo_object(repo_name) as repo:
+        try:
+            commit = repo.commit(commit_hash)
+        except (BadName, BadObject, ValueError) as e:
+            raise FileNotFoundError(f"Commit '{commit_hash}' not found") from e
         return {
             "author": commit.author.name,
             "email": commit.author.email,
             "date": commit.committed_datetime.isoformat(),
             "message": commit.message.strip(),
         }
-    except(BadName):
-        raise FileNotFoundError(f"hash {commit_hash} not found")
 
-#to get all the files inside repo recursively
-def get_files(repo_name:str)->list[str]:
-    
-    repo = create_repo_object(repo_name)
 
-    head_commit = repo.head.commit
+def get_files(repo_name: str) -> list[str]:
+    with create_repo_object(repo_name) as repo:
+        return [item.path for item in repo.head.commit.tree.traverse() if item.type == "blob"]
 
-    tracked_files = [
-        item.path for item in head_commit.tree.traverse() if item.type == 'blob'
-    ]
 
-    return tracked_files
-
-#to get all the contents of a specific file  
-def get_file_content(repo_name:str,file_path:str)->str:
-    repo = create_repo_object(repo_name)
-    repo_root:str = os.path.abspath(repo.working_tree_dir)
-    absolute_path:str = os.path.abspath(os.path.join(repo.working_tree_dir, file_path))
-    
-    if not absolute_path.startswith(repo_root):
-        raise ValueError("Invalid Path")
-
-    if not os.path.isfile(absolute_path):
+def get_file_content(repo_name: str, file_path: str) -> str:
+    if any(part in {"", ".", ".."} for part in file_path.split("/")):
         raise FileNotFoundError(f"File '{file_path}' not found")
-    
-    with open(absolute_path,"r",encoding="utf-8") as f:
-        content = f.read()
-    
-    return content
+    with create_repo_object(repo_name) as repo:
+        try:
+            entry = repo.head.commit.tree / file_path
+        except KeyError as e:
+            raise FileNotFoundError(f"File '{file_path}' not found") from e
+        if entry.type != "blob":
+            raise FileNotFoundError(f"File '{file_path}' not found")
+        return entry.data_stream.read().decode("utf-8")
 
-#to get delta for between a child and immediate parent, if parent doesnt exist just returns all changes made in the initial commit
-def get_parent_delta(repo_name:str,commit_hash:str)->Delta:
-    repo = create_repo_object(repo_name)
-    commit = repo.commit(commit_hash)
 
-    if not commit.parents:
-        patch = repo.git.show(commit.hexsha)
+def get_parent_delta(repo_name: str, commit_hash: str) -> Delta:
+    with create_repo_object(repo_name) as repo:
+        try:
+            commit = repo.commit(commit_hash)
+        except (BadName, BadObject, ValueError) as e:
+            raise FileNotFoundError(f"Commit '{commit_hash}' not found") from e
+
+        parents = commit.parents
+        if parents:
+            parent = parents[0]
+            changes = parent.diff(commit, find_renames=True)
+            revisions = [parent.hexsha, commit.hexsha]
+        else:
+            changes = commit.diff(NULL_TREE, find_renames=True)
+            revisions = [commit.hexsha]
+
+        # Diff the entire tree pair so Git can detect renames before splitting patches.
+        patch = repo.git.diff_tree(
+            "--root", "--no-commit-id", "-r", "-p", "--find-renames",
+            "--no-color", "--no-ext-diff", "--no-textconv",
+            "--src-prefix=a/", "--dst-prefix=b/", "--submodule=short", *revisions, "--",
+        )
+        file_patches = re.split(r"(?m)(?=^diff --git )", patch)[1:]
+        files = []
+        patch_index = 0
+        for change in changes:
+            # Git renders a file type change as a deletion followed by an addition.
+            next_index = patch_index + (2 if change.change_type == "T" else 1)
+            if next_index > len(file_patches):
+                raise ValueError("Git returned fewer file patches than expected")
+            files.append({
+                "path": change.b_path or change.a_path,
+                "change_type": change.change_type,
+                "patch": "".join(file_patches[patch_index:next_index]),
+            })
+            patch_index = next_index
+        if patch_index != len(file_patches):
+            raise ValueError("Git returned more file patches than expected")
         return Delta(
             commit_hash=commit.hexsha,
-            commit_message=commit.message.strip(),
-            files= [
-                {
-                    "path": None,
-                    "change_type": "Initial Commit",
-                    "patch": patch
-                }
-            ]
+            commit_message=commit.message if parents else commit.message.strip(),
+            files=files,
         )
-    
-    parent = commit.parents[0]
-    diffs = parent.diff(commit)
-
-    files = []
-
-    for diff in diffs:
-        path = diff.b_path if diff.b_path else diff.a_path
-
-        patch = repo.git.diff(
-            parent.hexsha,
-            commit.hexsha,
-            "--",
-            path
-        )
-
-        files.append(
-            {
-                "path" : path,
-                "change_type":diff.change_type,
-                "patch":patch
-            }
-        )
-    
-    return Delta(
-        commit_hash=commit.hexsha,
-        commit_message=commit.message,
-        files=files
-    )
-
-# def Diff_to_Parsed_Files(diff:str)->dict[ParsedFile]:
-#     repo = create_repo_object(diff)

@@ -2,6 +2,7 @@ import faiss
 import numpy as np
 from app.schemas.chunkschema import Chunk
 
+
 class VectorStore:
 
     def __init__(self, dimension: int):

@@ -1,5 +1,6 @@
 from pydantic import BaseModel
 
+
 class Chunk(BaseModel):
     file_path: str
     change_type: str
