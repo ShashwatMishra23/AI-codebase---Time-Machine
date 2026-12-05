@@ -1,11 +1,10 @@
 import os
 from pathlib import Path
-from threading import Lock
 
 from dotenv import dotenv_values
-from sqlalchemy import URL, make_url, text, update
+from sqlalchemy import URL, make_url, update
 from sqlalchemy.exc import IntegrityError
-from sqlmodel import Session, SQLModel, create_engine, select
+from sqlmodel import Session, create_engine, select
 
 from app.schemas.index_records import IndexedChunk, RepositoryIndex
 from app.schemas.Repository import Repository
@@ -42,8 +41,6 @@ class IndexStore:
             create_engine(database_url, pool_pre_ping=True, hide_parameters=True)
             if database_url is not None else None
         )
-        self._schema_lock = Lock()
-        self._initialized = False
 
     def close(self) -> None:
         if self.engine is not None:
@@ -52,15 +49,6 @@ class IndexStore:
     def _session(self) -> Session:
         if self.engine is None:
             raise IndexDatabaseUnavailable("Configure the index database before using the indexing API")
-        with self._schema_lock:
-            if not self._initialized:
-                with self.engine.begin() as connection:
-                    if connection.dialect.name == "postgresql":
-                        connection.execute(text("SELECT pg_advisory_xact_lock(71960427)"))
-                    SQLModel.metadata.create_all(connection, tables=[
-                        Repository.__table__, RepositoryIndex.__table__, IndexedChunk.__table__,
-                    ])
-                self._initialized = True
         return Session(self.engine)
 
     def checkpoint(self, repo_id: str) -> RepositoryIndex | None:

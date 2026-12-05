@@ -11,6 +11,7 @@ from app.main import create_app
 from app.schemas.chunkschema import Chunk
 from app.services import embedding_generator, git_parser
 from app.services.chunk_parser import split_chunk
+from database_fixture import upgrade_database
 
 
 class IndexingAPITest(TestCase):
@@ -21,7 +22,9 @@ class IndexingAPITest(TestCase):
         self.repo_path.mkdir()
         self.repo = self.enterContext(Repo.init(self.repo_path))
         db_file = (repos_dir / "index.db").as_posix()
-        self.client = self.enterContext(TestClient(create_app(f"sqlite:///{db_file}")))
+        database_url = f"sqlite:///{db_file}"
+        upgrade_database(database_url)
+        self.client = self.enterContext(TestClient(create_app(database_url)))
         self.author = Actor("Fixture Author", "fixture@example.invalid")
         self.index_url = "/repo/fixture/index"
         self.search_url = "/repo/fixture/search"

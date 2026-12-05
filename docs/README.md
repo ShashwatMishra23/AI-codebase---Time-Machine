@@ -82,7 +82,7 @@ query->similarity search->return ids->i retrive chunks using those ids->convert 
 
 ## Persistent repository search
 
-Install the backend dependencies from <code>Backend/requirements.txt</code>. Start PostgreSQL with <code>docker compose up -d db</code> from the project root, or set <code>DATABASE_URL</code> for an existing PostgreSQL database. The Compose setup and backend both read <code>POSTGRES_USER</code>, <code>POSTGRES_PASSWORD</code>, and <code>POSTGRES_DB</code> from the root <code>.env</code>. The backend creates the index tables on first use.
+Follow the [root README](../README.md#run-from-a-clean-checkout) to install dependencies, start PostgreSQL, and apply the database migrations.
 
 Use the repository ID returned by <code>POST /repo/upload</code>.
 

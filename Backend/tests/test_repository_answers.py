@@ -12,6 +12,7 @@ from git import Actor, Repo
 
 from app.main import create_app
 from app.services import answer_model, embedding_generator, git_parser
+from database_fixture import upgrade_database
 
 
 class RepositoryAnswersTest(TestCase):
@@ -21,6 +22,7 @@ class RepositoryAnswersTest(TestCase):
         self.repos.mkdir()
         self.enterContext(patch.object(git_parser, "REPOS_DIR", self.repos))
         database_url = os.getenv("INDEX_TEST_DATABASE_URL") or f"sqlite:///{(root / 'answer.db').as_posix()}"
+        upgrade_database(database_url)
         self.client = self.enterContext(TestClient(create_app(database_url)))
         self.actor = Actor("Fixture Author", "fixture@example.invalid")
         self.alpha_id = f"alpha-{root.name}"

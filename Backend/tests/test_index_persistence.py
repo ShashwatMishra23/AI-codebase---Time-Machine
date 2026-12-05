@@ -11,14 +11,17 @@ from sqlalchemy import func
 from sqlmodel import Session, create_engine, select
 
 from app.main import create_app
+from app.schemas.answer_schema import ModelAnswer
 from app.schemas.index_records import IndexedChunk
-from app.services import embedding_generator, git_parser
+from app.services import answer_model, embedding_generator, git_parser
+from database_fixture import upgrade_database
 
 
 class IndexPersistenceTest(TestCase):
-    def test_restart_and_incremental_refresh_preserve_one_copy_of_each_chunk(self):
+    def test_cited_answer_survives_restart_and_refresh_does_not_duplicate_chunks(self):
         root = Path(self.enterContext(TemporaryDirectory()))
         database_url = os.getenv("INDEX_TEST_DATABASE_URL") or f"sqlite:///{(root / 'index.db').as_posix()}"
+        upgrade_database(database_url)
         self.enterContext(patch.object(git_parser, "REPOS_DIR", root / "repos"))
         source = root / "source"
         source.mkdir()
@@ -38,8 +41,28 @@ class IndexPersistenceTest(TestCase):
         embed = self.enterContext(patch.object(embedding_generator, "chunk_to_embedding", side_effect=vectors))
         self.enterContext(patch.object(
             embedding_generator, "query_to_embedding",
-            side_effect=lambda query: np.array([0, 1] if query == "expiration" else [1, 0]),
+            side_effect=lambda query: np.array([0, 1] if "expir" in query else [1, 0]),
         ))
+
+        def generate_answer(question, evidence):
+            expected = "reject_expired_token()" if "expir" in question else "authenticate_user()"
+            self.assertIn(f"+{expected}", evidence[0]["diff"])
+            source = evidence[0]["id"]
+            return ModelAnswer(status="answered", answer=f"Added {expected} [{source}].", citation_ids=[source])
+
+        self.enterContext(patch.object(answer_model, "generate_answer", side_effect=generate_answer))
+
+        def assert_answer(client, repo_id, question, commit_hash, path, change):
+            response = client.post(f"/repo/{repo_id}/ask", json={"question": question})
+            self.assertEqual(response.status_code, 200, response.text)
+            result = response.json()
+            self.assertEqual(result["status"], "answered")
+            self.assertIn(change, result["answer"])
+            citation, = result["citations"]
+            self.assertEqual(citation["commit_hash"], commit_hash)
+            self.assertEqual(citation["file_path"], path)
+            self.assertEqual(citation["old_lines"], [])
+            self.assertEqual(citation["new_lines"], [{"start": 1, "end": 1}])
 
         with TestClient(create_app(database_url)) as client:
             response = client.post("/repo/upload", params={"url": source.as_posix()})
@@ -54,12 +77,16 @@ class IndexPersistenceTest(TestCase):
                 (ready["status"], ready["indexed_head"], ready["chunk_count"]),
                 ("ready", original.hexsha, 1),
             )
+            assert_answer(client, repo_id, "How does authentication work?", original.hexsha,
+                          "auth.py", "authenticate_user()")
         embed.assert_called_once()
 
         with TestClient(create_app(database_url)) as restarted:
             response = restarted.get(search_path, params={"q": "authentication", "limit": 1})
             self.assertEqual(response.status_code, 200, response.text)
             self.assertEqual(response.json()[0]["chunk"]["commit_hash"], original.hexsha)
+            assert_answer(restarted, repo_id, "How does authentication work?", original.hexsha,
+                          "auth.py", "authenticate_user()")
             embed.assert_called_once()
 
             (source / "tokens.py").write_text("reject_expired_token()\n", encoding="utf-8")
@@ -88,6 +115,8 @@ class IndexPersistenceTest(TestCase):
             response = restarted.get(search_path, params={"q": "expiration", "limit": 1})
             self.assertEqual(response.json()[0]["chunk"]["commit_hash"], new_commit.hexsha)
             self.assertEqual(response.json()[0]["chunk"]["file_path"], "tokens.py")
+            assert_answer(restarted, repo_id, "How does token expiration work?", new_commit.hexsha,
+                          "tokens.py", "reject_expired_token()")
             self.assertEqual(restarted.post(f"{index_path}/refresh").status_code, 202)
             self.assertEqual(restarted.get(index_path).json(), refreshed)
             self.assertEqual(embed.call_count, 1)
@@ -103,3 +132,5 @@ class IndexPersistenceTest(TestCase):
         with TestClient(create_app(database_url)) as restarted_again:
             response = restarted_again.get(search_path, params={"q": "expiration", "limit": 1})
             self.assertEqual(response.json()[0]["chunk"]["commit_hash"], new_commit.hexsha)
+            assert_answer(restarted_again, repo_id, "How does token expiration work?", new_commit.hexsha,
+                          "tokens.py", "reject_expired_token()")

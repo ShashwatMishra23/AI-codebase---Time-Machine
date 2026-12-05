@@ -26,7 +26,8 @@ def create_app(database_url: URL | str | None = None) -> FastAPI:
     @app.exception_handler(IndexDatabaseUnavailable)
     async def database_unavailable(request: Request, error: Exception) -> JSONResponse:
         return JSONResponse(
-            status_code=503, content={"detail": "The index database is unavailable"}
+            status_code=503,
+            content={"detail": "The index database is unavailable. Check the connection and run database migrations."},
         )
 
     app.include_router(repo.router)
