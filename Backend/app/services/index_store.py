@@ -117,13 +117,46 @@ class IndexStore:
             RepositoryIndex.version == before.version,
         )
 
-    def snapshot(self, repo_id: str) -> tuple[int, int, list[IndexedChunk]]:
+    def file_paths(self, repo_id: str) -> list[str]:
+        with self._session() as session:
+            return list(session.exec(
+                select(IndexedChunk.payload["file_path"].as_string())
+                .where(IndexedChunk.repository_id == repo_id)
+                .distinct()
+            ).all())
+
+    def matching_commits(self, repo_id: str, prefix: str) -> list[str]:
+        with self._session() as session:
+            return list(session.exec(
+                select(IndexedChunk.commit_hash)
+                .where(IndexedChunk.repository_id == repo_id, IndexedChunk.commit_hash.startswith(prefix))
+                .distinct()
+                .limit(2)
+            ).all())
+
+    def commit_chunks(
+        self, repo_id: str, commit_hash: str, file_paths: tuple[str, ...], limit: int
+    ) -> list[dict]:
+        statement = select(IndexedChunk.payload).where(
+            IndexedChunk.repository_id == repo_id, IndexedChunk.commit_hash == commit_hash
+        )
+        if file_paths:
+            statement = statement.where(IndexedChunk.payload["file_path"].as_string().in_(file_paths))
+        with self._session() as session:
+            return list(session.exec(statement.order_by(IndexedChunk.position).limit(limit)).all())
+
+    def snapshot(
+        self, repo_id: str, *, file_paths: tuple[str, ...] = ()
+    ) -> tuple[int, int, list[IndexedChunk]]:
+        matching_chunks = IndexedChunk.repository_id == RepositoryIndex.repository_id
+        if file_paths:
+            matching_chunks &= IndexedChunk.payload["file_path"].as_string().in_(file_paths)
         # Read the version and its chunks in one statement so a concurrent refresh
         # cannot pair an earlier version with a newer set of rows.
         with self._session() as session:
             rows = session.exec(
                 select(RepositoryIndex, IndexedChunk)
-                .outerjoin(IndexedChunk, IndexedChunk.repository_id == RepositoryIndex.repository_id)
+                .outerjoin(IndexedChunk, matching_chunks)
                 .where(RepositoryIndex.repository_id == repo_id)
                 .order_by(IndexedChunk.commit_hash, IndexedChunk.position)
             ).all()

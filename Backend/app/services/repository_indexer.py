@@ -127,24 +127,34 @@ class RepositoryIndexer:
             )
         return dimension, records
 
-    def search(self, repo_id: str, query: str, limit: int) -> list[dict] | None:
+    def search(
+        self, repo_id: str, query: str, limit: int, *, file_paths: tuple[str, ...] = ()
+    ) -> list[dict] | None:
         checkpoint = self.store.checkpoint(repo_id)
         if checkpoint is None or checkpoint.version == 0:
             return None
+        if file_paths:
+            _, index = self._load_index(repo_id, file_paths=file_paths)
+            if index is None:
+                return []
+            return index.search(embedding_generator.query_to_embedding(query), k=limit)
         with self._lock:
             cached = self._indexes.get(repo_id)
             if cached is None or cached[0] != checkpoint.version:
-                version, dimension, records = self.store.snapshot(repo_id)
-                index = None
-                if records:
-                    index = VectorStore(dimension)
-                    embeddings = np.stack([
-                        np.frombuffer(record.embedding, dtype="<f4") for record in records
-                    ])
-                    chunks = [Chunk.model_validate(record.payload) for record in records]
-                    index.add_embeddings(embeddings, chunks)
-                cached = self._indexes[repo_id] = (version, index)
+                cached = self._indexes[repo_id] = self._load_index(repo_id)
         index = cached[1]
         if index is None:
             return []
         return index.search(embedding_generator.query_to_embedding(query), k=limit)
+
+    def _load_index(
+        self, repo_id: str, *, file_paths: tuple[str, ...] = ()
+    ) -> tuple[int, VectorStore | None]:
+        version, dimension, records = self.store.snapshot(repo_id, file_paths=file_paths)
+        if not records:
+            return version, None
+        index = VectorStore(dimension)
+        embeddings = np.stack([np.frombuffer(record.embedding, dtype="<f4") for record in records])
+        chunks = [Chunk.model_validate(record.payload) for record in records]
+        index.add_embeddings(embeddings, chunks)
+        return version, index

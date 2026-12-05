@@ -92,3 +92,11 @@ Use the repository ID returned by <code>POST /repo/upload</code>.
 4. Fetch and index new commits with <code>POST /repo/{repo_id}/index/refresh</code>.
 
 The first search after a backend restart rebuilds FAISS from the vectors stored in PostgreSQL. A refresh publishes its new checkpoint and chunks together. If refresh fails, the last successful index stays available and the status includes the failure. A branch that no longer contains the saved commit requires a fresh index.
+
+## Cited answers
+
+Set `OPENAI_API_KEY` in the environment or the root `.env`. The default model is `gpt-4.1-mini`. Set `OPENAI_MODEL` to use another Responses API model that supports Structured Outputs. The question and relevant diff excerpts and commit messages are sent to the configured provider.
+
+Once an index is ready, send `POST /repo/{repo_id}/ask` with a JSON body such as `{"question":"What changed in src/login.py?"}`. You can also send `file_path` or `commit_hash` to filter explicitly. A unique abbreviated commit hash of at least seven characters is accepted.
+
+The response includes an answer and citations with the commit hash, file path, and inclusive line ranges on each side of the diff. GitHub sources include a commit link. The response status is `insufficient_evidence` when the indexed history cannot answer the question.
