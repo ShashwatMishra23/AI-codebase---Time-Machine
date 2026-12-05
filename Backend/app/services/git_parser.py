@@ -73,6 +73,42 @@ def get_commits(repo_name: str, max_count: int | None = None) -> list[dict]:
         ]
 
 
+def get_repository_source(repo_name: str) -> str:
+    with create_repo_object(repo_name) as repo:
+        if "origin" in repo.remotes:
+            url = repo.remotes.origin.url
+            if repo_name == "repo-" + sha256(url.encode("utf-8")).hexdigest():
+                return url
+        return Path(repo.working_dir).as_uri()
+
+
+def get_index_commits(
+    repo_name: str, previous_head: str | None, *, fetch: bool, initial_limit: int | None
+) -> tuple[str | None, list[str]]:
+    with create_repo_object(repo_name) as repo:
+        target = repo.head
+        if fetch and "origin" in repo.remotes:
+            repo.remotes.origin.fetch(prune=True)
+            if not repo.head.is_detached:
+                tracking = repo.active_branch.tracking_branch()
+                if tracking is not None:
+                    target = tracking
+        if not target.is_valid():
+            if previous_head is not None:
+                raise ValueError("The previously indexed branch is no longer available")
+            return None, []
+
+        head = target.commit.hexsha
+        if previous_head is not None:
+            if previous_head == head:
+                return head, []
+            if not repo.is_ancestor(previous_head, head):
+                raise ValueError("The current branch no longer contains the indexed history")
+            rev_range = f"{previous_head}..{head}"
+            return head, [commit.hexsha for commit in repo.iter_commits(rev_range)]
+        return head, [commit.hexsha for commit in repo.iter_commits(head, max_count=initial_limit)]
+
+
 def get_single_commit(repo_name: str, commit_hash: str) -> dict:
     with create_repo_object(repo_name) as repo:
         try:

@@ -1,0 +1,133 @@
+import os
+from pathlib import Path
+from threading import Lock
+
+from dotenv import dotenv_values
+from sqlalchemy import URL, make_url, text, update
+from sqlalchemy.exc import IntegrityError
+from sqlmodel import Session, SQLModel, create_engine, select
+
+from app.schemas.index_records import IndexedChunk, RepositoryIndex
+from app.schemas.Repository import Repository
+
+
+class IndexDatabaseUnavailable(RuntimeError):
+    pass
+
+
+def configured_database_url() -> URL | None:
+    values = {**dotenv_values(Path(__file__).resolve().parents[3] / ".env"), **os.environ}
+    if database_url := values.get("DATABASE_URL"):
+        url = make_url(database_url)
+        if url.drivername in {"postgres", "postgresql"}:
+            return url.set(drivername="postgresql+psycopg")
+        return url
+
+    user, password, database = (values.get(f"POSTGRES_{key}") for key in ("USER", "PASSWORD", "DB"))
+    if not (user and password and database):
+        return None
+    return URL.create(
+        "postgresql+psycopg",
+        username=user,
+        password=password,
+        database=database,
+        host=values.get("POSTGRES_HOST") or "127.0.0.1",
+        port=int(values.get("POSTGRES_PORT") or 5432),
+    )
+
+
+class IndexStore:
+    def __init__(self, database_url: URL | str | None):
+        self.engine = (
+            create_engine(database_url, pool_pre_ping=True, hide_parameters=True)
+            if database_url is not None else None
+        )
+        self._schema_lock = Lock()
+        self._initialized = False
+
+    def close(self) -> None:
+        if self.engine is not None:
+            self.engine.dispose()
+
+    def _session(self) -> Session:
+        if self.engine is None:
+            raise IndexDatabaseUnavailable("Configure the index database before using the indexing API")
+        with self._schema_lock:
+            if not self._initialized:
+                with self.engine.begin() as connection:
+                    if connection.dialect.name == "postgresql":
+                        connection.execute(text("SELECT pg_advisory_xact_lock(71960427)"))
+                    SQLModel.metadata.create_all(connection, tables=[
+                        Repository.__table__, RepositoryIndex.__table__, IndexedChunk.__table__,
+                    ])
+                self._initialized = True
+        return Session(self.engine)
+
+    def checkpoint(self, repo_id: str) -> RepositoryIndex | None:
+        with self._session() as session:
+            return session.get(RepositoryIndex, repo_id)
+
+    def register(self, repo_id: str, source: str) -> RepositoryIndex:
+        try:
+            with self._session() as session:
+                repository = session.get(Repository, repo_id)
+                if repository is None:
+                    session.add(Repository(id=repo_id, url=source))
+                    session.flush()
+                session.add(RepositoryIndex(repository_id=repo_id))
+                session.commit()
+        except IntegrityError:
+            # A worker may have registered the same checkout concurrently.
+            if (checkpoint := self.checkpoint(repo_id)) is None:
+                raise
+            return checkpoint
+        return RepositoryIndex(repository_id=repo_id)
+
+    def publish(
+        self,
+        before: RepositoryIndex,
+        head_sha: str | None,
+        commit_count: int,
+        dimension: int,
+        chunks: list[IndexedChunk],
+    ) -> None:
+        with self._session() as session, session.begin():
+            changed = before.version == 0 or before.head_sha != head_sha
+            result = session.execute(
+                self._checkpoint_update(before).values(
+                    version=before.version + int(changed),
+                    head_sha=head_sha,
+                    commits_indexed=before.commits_indexed + commit_count,
+                    chunk_count=before.chunk_count + len(chunks),
+                    vector_dimension=dimension,
+                    error=None,
+                )
+            )
+            if result.rowcount == 1:
+                session.add_all(chunks)
+
+    def record_failure(self, before: RepositoryIndex, error: str) -> None:
+        with self._session() as session, session.begin():
+            session.execute(self._checkpoint_update(before).values(error=error))
+
+    @staticmethod
+    def _checkpoint_update(before: RepositoryIndex):
+        return update(RepositoryIndex).where(
+            RepositoryIndex.repository_id == before.repository_id,
+            RepositoryIndex.version == before.version,
+        )
+
+    def snapshot(self, repo_id: str) -> tuple[int, int, list[IndexedChunk]]:
+        # Read the version and its chunks in one statement so a concurrent refresh
+        # cannot pair an earlier version with a newer set of rows.
+        with self._session() as session:
+            rows = session.exec(
+                select(RepositoryIndex, IndexedChunk)
+                .outerjoin(IndexedChunk, IndexedChunk.repository_id == RepositoryIndex.repository_id)
+                .where(RepositoryIndex.repository_id == repo_id)
+                .order_by(IndexedChunk.commit_hash, IndexedChunk.position)
+            ).all()
+            checkpoint = rows[0][0]
+            return checkpoint.version, checkpoint.vector_dimension, [
+                chunk for _, chunk in rows if chunk is not None
+            ]

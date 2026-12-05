@@ -7,7 +7,7 @@ import numpy as np
 from fastapi.testclient import TestClient
 from git import Actor, Repo
 
-from app.main import app
+from app.main import create_app
 from app.schemas.chunkschema import Chunk
 from app.services import embedding_generator, git_parser
 from app.services.chunk_parser import split_chunk
@@ -20,7 +20,8 @@ class IndexingAPITest(TestCase):
         self.repo_path = repos_dir / "fixture"
         self.repo_path.mkdir()
         self.repo = self.enterContext(Repo.init(self.repo_path))
-        self.client = self.enterContext(TestClient(app))
+        db_file = (repos_dir / "index.db").as_posix()
+        self.client = self.enterContext(TestClient(create_app(f"sqlite:///{db_file}")))
         self.author = Actor("Fixture Author", "fixture@example.invalid")
         self.index_url = "/repo/fixture/index"
         self.search_url = "/repo/fixture/search"

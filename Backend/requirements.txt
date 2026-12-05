@@ -1,0 +1,12 @@
+faiss-cpu>=1.15,<2
+fastapi>=0.115,<1
+GitPython>=3.1,<4
+httpx>=0.28,<1
+numpy>=2,<3
+psycopg[binary]>=3.2,<4
+pydantic>=2,<3
+python-dotenv>=1.0,<2
+sentence-transformers>=6,<7
+SQLAlchemy>=2.0,<2.1
+sqlmodel>=0.0.39,<0.1
+uvicorn>=0.30,<1

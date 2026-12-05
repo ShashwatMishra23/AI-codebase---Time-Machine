@@ -32,8 +32,22 @@ def start_index(
     status, queued = indexer.enqueue(repo_name)
     if queued:
         background_tasks.add_task(indexer.build, repo_name)
-    elif status.status == "ready":
+    elif status.search_available and status.status not in {"queued", "indexing"}:
         response.status_code = 200
+    return status
+
+
+@router.post(
+    "/{repo_name}/index/refresh",
+    status_code=202,
+    description="Fetch the tracked branch and index commits discovered since the last successful run.",
+)
+def refresh_index(repo_name: str, indexer: Indexer, background_tasks: BackgroundTasks) -> IndexStatus:
+    status, queued = indexer.enqueue(repo_name, refresh=True)
+    if queued:
+        background_tasks.add_task(indexer.build, repo_name, refresh=True)
+    elif status.status not in {"queued", "indexing"}:
+        raise HTTPException(status_code=409, detail="Build the initial index before refreshing")
     return status
 
 

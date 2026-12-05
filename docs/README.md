@@ -79,3 +79,16 @@ Diffs establish **what changed**, while commit messages may provide evidence of 
 
 
 query->similarity search->return ids->i retrive chunks using those ids->convert to text->pass to llm
+
+## Persistent repository search
+
+Install the backend dependencies from <code>Backend/requirements.txt</code>. Start PostgreSQL with <code>docker compose up -d db</code> from the project root, or set <code>DATABASE_URL</code> for an existing PostgreSQL database. The Compose setup and backend both read <code>POSTGRES_USER</code>, <code>POSTGRES_PASSWORD</code>, and <code>POSTGRES_DB</code> from the root <code>.env</code>. The backend creates the index tables on first use.
+
+Use the repository ID returned by <code>POST /repo/upload</code>.
+
+1. Start the initial build with <code>POST /repo/{repo_id}/index</code>.
+2. Poll <code>GET /repo/{repo_id}/index</code> for status, the last indexed commit, and the stored chunk count.
+3. Search with <code>GET /repo/{repo_id}/search?q=your+query</code>.
+4. Fetch and index new commits with <code>POST /repo/{repo_id}/index/refresh</code>.
+
+The first search after a backend restart rebuilds FAISS from the vectors stored in PostgreSQL. A refresh publishes its new checkpoint and chunks together. If refresh fails, the last successful index stays available and the status includes the failure. A branch that no longer contains the saved commit requires a fresh index.
