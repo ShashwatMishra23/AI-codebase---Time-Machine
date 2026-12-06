@@ -252,10 +252,11 @@ class RepositoryAnswersTest(TestCase):
             commit = repo.index.commit("Add UI", author=self.actor, committer=self.actor).hexsha
         self.assertEqual(self.client.post(f"/repo/{self.alpha_id}/index/refresh").status_code, 202)
 
-        for question in (
-            "When was the frontend first introduced?",
-            "What date did the React UI first appear in this repository?",
-            "Which commit introduced the React frontend, and on what date?",
+        for question, start in (
+            ("When was the frontend first introduced?", 1),
+            ("What date did the React UI first appear in this repository?", 1),
+            ("Which commit introduced the React frontend, and on what date?", 1),
+            ("When was the React frontend added? Show the lines that mount the React app.", 2),
         ):
             with self.subTest(question=question):
                 result = self.ask(question)
@@ -263,7 +264,7 @@ class RepositoryAnswersTest(TestCase):
                 citation, = result["citations"]
                 self.assertEqual(citation["commit_hash"], commit)
                 self.assertEqual(citation["file_path"], "Frontend/src/main.jsx")
-                self.assertEqual(citation["new_lines"], [{"start": 1, "end": 2}])
+                self.assertEqual(citation["new_lines"], [{"start": start, "end": 2}])
         self.assertFalse(self.calls)
 
     def test_route_lookup_cites_only_the_changed_declaration(self):

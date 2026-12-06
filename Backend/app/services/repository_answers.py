@@ -31,7 +31,8 @@ GITHUB_SOURCE = re.compile(r"https?://github\.com/([\w.-]+/[\w.-]+)/?", re.IGNOR
 CITATION_MARKER = re.compile(r"\[(E[0-9]+)\]")
 DIRECT_QUOTE = re.compile(r'"([^"\n]+)"|“([^”\n]+)”')
 PATH_ADDED_QUESTIONS = (
-    re.compile(r"when\s+(?:was|were)\s+(?:the\s+)?(.+?)\s+(?:first\s+)?(?:added|introduced)[?.!]*", re.IGNORECASE),
+    re.compile(r"when\s+(?:was|were)\s+(?:the\s+)?(.+?)\s+(?:first\s+)?(?:added|introduced)"
+               r"(?: in (?:this|the) repo(?:sitory)?)?[?.!]*", re.IGNORECASE),
     re.compile(r"(?:when|what date)\s+did\s+(?:the\s+)?(.+?)\s+(?:first\s+)?appear(?: in (?:this|the) repo(?:sitory)?)?[?.!]*", re.IGNORECASE),
     re.compile(r"which\s+commit\s+(?:introduced|added)\s+(?:the\s+)?(.+?),?\s+and\s+(?:on\s+)?what\s+date[?.!]*", re.IGNORECASE),
 )
@@ -45,6 +46,27 @@ ROUTE_DECLARATION = re.compile(
 SOURCE_EXTENSIONS = {".c", ".cpp", ".cs", ".go", ".java", ".js", ".jsx", ".kt", ".py", ".rb", ".rs", ".ts", ".tsx", ".vue", ".svelte"}
 ENTRY_POINTS = {"main": 0, "index": 1, "app": 2}
 REACT_IMPORT = re.compile(r"\bfrom\s+['\"]react(?:-dom)?(?:/[^'\"]+)?['\"]")
+REACT_MOUNT_FOLLOWUP = re.compile(
+    r"(?:[.!?]\s+|,?\s+and\s+)(?:cite|show|include)\s+[^.!?]*"
+    r"\b(?:mount\w*|render\w*)\b[^.!?]*[.!?]*$", re.IGNORECASE,
+)
+REACT_MOUNT_CALL = re.compile(
+    r"^\s*(?:ReactDOM\.(?:render|hydrate)|(?:ReactDOM\.)?createRoot\(.*\)\.render|"
+    r"(?:ReactDOM\.)?hydrateRoot)\s*\("
+)
+DIFF_PREFIX_QUESTION = re.compile(r"\b(?:mark\w*|prefix\w*|represent\w*|label\w*)\b", re.IGNORECASE)
+PYTHON_DIFF_PREFIXES = re.compile(
+    r"""^\+(?P<indent>[ \t]*)if[ \t]+(?P<kind>[\w.]+)[ \t]*==[ \t]*["']added["']:[ \t]*\n
+        ^\+(?P<body>[ \t]+)(?P<output>[\w.]+)\.append\(["'](?P<added>[^"'\n])["']\s*\+\s*(?P<value>[\w.]+)\)[ \t]*\n
+        (?:^\+[ \t]*(?:\#[^\n]*)?\n)*
+        ^\+(?P=indent)elif[ \t]+(?P=kind)[ \t]*==[ \t]*["']removed["']:[ \t]*\n
+        ^\+(?P=body)(?P=output)\.append\(["'](?P<removed>[^"'\n])["']\s*\+\s*(?P=value)\)[ \t]*\n
+        (?:^\+[ \t]*(?:\#[^\n]*)?\n)*
+        ^\+(?P=indent)else:[ \t]*\n
+        (?:^\+[ \t]*(?:\#[^\n]*)?\n)*
+        ^\+(?P=body)(?P=output)\.append\(["'](?P<context>[^"'\n])["']\s*\+\s*(?P=value)\)[ \t]*$""",
+    re.MULTILINE | re.VERBOSE,
+)
 
 
 def _insufficient(reason: str = "") -> RepositoryAnswer:
@@ -131,7 +153,7 @@ def _ranges(numbers: list[int]) -> list[LineRange]:
 
 
 def _changed_lines(
-    chunk: Chunk, matches: Callable[[str], bool] | None = None
+    chunk: Chunk, matches: Callable[[str], bool] | None = None, *, added_lines: set[int] | None = None,
 ) -> tuple[list[LineRange], list[LineRange]]:
     old_line = chunk.old_start + (chunk.old_count == 0)
     new_line = chunk.new_start + (chunk.new_count == 0)
@@ -139,11 +161,11 @@ def _changed_lines(
     for line in chunk.content.split("\n"):
         match line[:1]:
             case "-":
-                if matches is None or matches(line[1:]):
+                if added_lines is None and (matches is None or matches(line[1:])):
                     removed.append(old_line)
                 old_line += 1
             case "+":
-                if matches is None or matches(line[1:]):
+                if (added_lines is None or new_line in added_lines) and (matches is None or matches(line[1:])):
                     added.append(new_line)
                 new_line += 1
             case " ":
@@ -153,14 +175,15 @@ def _changed_lines(
 
 
 def _prepare_evidence(
-    chunks: list[Chunk], repo_source: str, *, matches: Callable[[str], bool] | None = None
+    chunks: list[Chunk], repo_source: str, *, matches: Callable[[str], bool] | None = None,
+    added_lines: set[int] | None = None,
 ) -> tuple[dict[str, Citation], list[dict]]:
     citations: dict[str, Citation] = {}
     evidence: list[dict] = []
     github = GITHUB_SOURCE.fullmatch(repo_source)
     for chunk in chunks:
         for part in split_chunk(chunk, lambda item: len(item.content) <= MAX_DIFF_LENGTH):
-            old_lines, new_lines = _changed_lines(part, matches)
+            old_lines, new_lines = _changed_lines(part, matches, added_lines=added_lines)
             if not (old_lines or new_lines):
                 continue
             source_id = f"E{len(evidence) + 1}"
@@ -189,7 +212,7 @@ def _prepare_evidence(
 
 
 def _path_addition_answer(
-    repo_id: str, target: str, indexed_paths: list[str], indexer: AnswerIndex
+    repo_id: str, target: str, indexed_paths: list[str], indexer: AnswerIndex, *, show_mount: bool = False,
 ) -> RepositoryAnswer | None:
     target = target.strip("`").removeprefix("./").rstrip("/")
     react = target.casefold() in {"react ui", "react frontend"}
@@ -213,29 +236,96 @@ def _path_addition_answer(
     if not dates:
         return _insufficient("The index does not contain a dated addition for that path.")
     for commit in sorted(dates, key=lambda sha: (dates[sha], sha)):
+        found_react_source = False
         for file in sorted(map(PurePosixPath, additions[commit]), key=_addition_source_rank):
-            if react and file.suffix not in SOURCE_EXTENSIONS:
+            if (react or show_mount) and file.suffix not in SOURCE_EXTENSIONS:
                 continue
-            chunks = indexer.store.commit_chunks(
-                repo_id, commit, (file.as_posix(),), limit=None if react else 1,
-                content_contains="react" if react else None,
-            )
-            for payload in chunks:
-                chunk = Chunk.model_validate(payload)
-                if chunk.change_type != "added" or (react and not any(
+            chunks = [
+                Chunk.model_validate(payload) for payload in indexer.store.commit_chunks(
+                    repo_id, commit, (file.as_posix(),), limit=None if react or show_mount else 1,
+                    content_contains="react" if react and not show_mount else None,
+                ) if payload["change_type"] == "added"
+            ]
+            if react or show_mount:
+                imports_react = [chunk for chunk in chunks if any(
                     line.startswith("+") and REACT_IMPORT.search(line[1:]) for line in chunk.content.splitlines()
-                )):
+                )]
+                if not imports_react:
                     continue
-                citations, _ = _prepare_evidence([chunk], indexer.repository_source(repo_id))
+                found_react_source = True
+                if not show_mount:
+                    chunks = imports_react
+            for chunk in chunks:
+                mount_lines = _react_mount_lines(chunk) if show_mount else None
+                if show_mount and not mount_lines:
+                    continue
+                citations, _ = _prepare_evidence(
+                    [chunk], indexer.repository_source(repo_id), added_lines=mount_lines,
+                )
                 if citations:
-                    subject = f"React source addition in `{path}`" if react else f"addition for `{path}`"
+                    subject = f"React source addition in `{path}`" if react or show_mount else f"addition for `{path}`"
+                    date_answer = (f"The earliest indexed {subject} was committed on {dates[commit].date().isoformat()} "
+                                   f"in commit `{commit[:7]}`.")
+                    sources = list(citations.values()) if show_mount else [citations["E1"]]
+                    markers = " ".join(f"[{source.id}]" for source in sources)
+                    if show_mount:
+                        date_answer += f" The added mount call is in `{file.as_posix()}`."
                     return RepositoryAnswer(
                         status="answered",
-                        answer=f"The earliest indexed {subject} was committed on {dates[commit].date().isoformat()} "
-                        f"in commit `{commit[:7]}`. [E1]",
-                        citations=[citations["E1"]],
+                        answer=f"{date_answer} {markers}",
+                        citations=sources,
                     )
+        if show_mount and found_react_source:
+            return _insufficient("The earliest indexed React addition does not show a changed mount call.")
     return _insufficient()
+
+
+def _added_line_numbers(chunk: Chunk, indices: range | set[int]) -> set[int]:
+    new_line = chunk.new_start + (chunk.new_count == 0)
+    numbers = set()
+    for index, line in enumerate(chunk.content.split("\n")):
+        if index in indices and line.startswith("+"):
+            numbers.add(new_line)
+        if line.startswith(("+", " ")):
+            new_line += 1
+    return numbers
+
+
+def _react_mount_lines(chunk: Chunk) -> set[int]:
+    diff_lines = chunk.content.splitlines()
+    for start, line in enumerate(diff_lines):
+        if not line.startswith("+") or not REACT_MOUNT_CALL.match(line[1:]):
+            continue
+        if line.rstrip().endswith("("):
+            for end in range(start + 1, len(diff_lines)):
+                closing = diff_lines[end]
+                if not closing.startswith("+"):
+                    break
+                if closing[1:].strip() in {")", ");"}:
+                    return _added_line_numbers(chunk, range(start, end + 1))
+        return _added_line_numbers(chunk, {start})
+    return set()
+
+
+def _diff_prefix_answer(chunks: list[Chunk], repo_source: str) -> RepositoryAnswer | None:
+    for chunk in chunks:
+        if PurePosixPath(chunk.file_path).suffix != ".py" or not (match := PYTHON_DIFF_PREFIXES.search(chunk.content)):
+            continue
+        start = chunk.content.count("\n", 0, match.start())
+        indices = {index for index, line in enumerate(match[0].splitlines(), start) if line[1:].strip()}
+        citations, _ = _prepare_evidence([chunk], repo_source, added_lines=_added_line_numbers(chunk, indices))
+        if citations:
+            prefixes = [f"`{value}`" if value != " " else "a space" for value in match.group("added", "removed", "context")]
+            added, removed, context = prefixes
+            sources = list(citations.values())
+            markers = " ".join(f"[{source.id}]" for source in sources)
+            return RepositoryAnswer(
+                status="answered",
+                answer=f"The code prefixes added lines with {added}, removed lines with {removed}, "
+                f"and unchanged lines with {context}. {markers}",
+                citations=sources,
+            )
+    return None
 
 
 def _addition_source_rank(file: PurePosixPath) -> tuple[int, int, str]:
@@ -310,9 +400,13 @@ def answer_repository_question(
 
     indexed_paths = indexer.store.file_paths(repo_id)
     if not request.commit_hash and not request.file_path:
+        mount_followup = REACT_MOUNT_FOLLOWUP.search(request.question)
+        date_question = request.question[:mount_followup.start()] if mount_followup else request.question
         for pattern in PATH_ADDED_QUESTIONS:
-            if match := pattern.fullmatch(request.question):
-                if answer := _path_addition_answer(repo_id, match[1], indexed_paths, indexer):
+            if match := pattern.fullmatch(date_question):
+                if answer := _path_addition_answer(
+                    repo_id, match[1], indexed_paths, indexer, show_mount=bool(mount_followup),
+                ):
                     return answer
                 break
     paths = _file_paths(request, indexed_paths)
@@ -339,7 +433,17 @@ def answer_repository_question(
         if references:
             return _insufficient("No changed lines matched that commit and the current filters in the selected repository.")
         return _insufficient()
-    citations, evidence = _prepare_evidence(chunks, indexer.repository_source(repo_id))
+    repo_source = indexer.repository_source(repo_id)
+    if (
+        len(references) == len(paths) == 1
+        and re.search(r"\badded\b", request.question, re.IGNORECASE)
+        and re.search(r"\bremoved\b", request.question, re.IGNORECASE)
+        and re.search(r"\b(?:unchanged|context)\b", request.question, re.IGNORECASE)
+        and DIFF_PREFIX_QUESTION.search(request.question)
+        and (prefix_answer := _diff_prefix_answer(chunks, repo_source))
+    ):
+        return prefix_answer
+    citations, evidence = _prepare_evidence(chunks, repo_source)
     if not evidence:
         return _insufficient()
 

@@ -6,23 +6,27 @@ import {
 import { api, askPayload, demoMode, demoRepository, repositoryFromInput, SAMPLE_REPOSITORY } from './api.js';
 import { Composer, Message, Thinking, Welcome } from './Chat.jsx';
 
-const storageKey = demoMode ? 'git-summariser-demo-v1' : 'git-summariser-workspace-v1';
 const emptyWorkspace = {
-  repos: demoMode ? [demoRepository] : [],
+  repos: [],
   chats: [],
-  repoId: demoMode ? demoRepository.id : null,
+  repoId: null,
   chatId: null,
 };
 const emptyFilters = { file_path: '', commit_hash: '' };
 
-function readWorkspace() {
-  try {
-    const saved = JSON.parse(localStorage.getItem(storageKey));
-    if (Array.isArray(saved?.repos) && Array.isArray(saved?.chats)) return { ...emptyWorkspace, ...saved };
-  } catch {
-    // Chats can still be used when browser storage is unavailable.
-  }
-  return emptyWorkspace;
+function Login({ onGuest }) {
+  return (
+    <main className="login-page">
+      <section className="login-card" aria-labelledby="login-title">
+        <span className="brand-mark"><GitBranch size={24} strokeWidth={1.9} aria-hidden="true" /></span>
+        <h1 id="login-title">Welcome to Git Summariser</h1>
+        <p>Guest sessions reset on refresh. Repositories you open and chats you start won’t be restored.</p>
+        <button className="primary-button login-guest" type="button" onClick={onGuest}>
+          Continue as guest <ArrowUpRight size={16} aria-hidden="true" />
+        </button>
+      </section>
+    </main>
+  );
 }
 
 function statusLabel(status) {
@@ -135,7 +139,10 @@ function Sidebar({
           {workspace.repos.length === 0 ? (
             <button type="button" className="repo-empty" onClick={onConnect}>
               <span className="repo-icon"><FolderGit2 size={18} /></span>
-              <span><strong>Connect a repo</strong><small>Paste a GitHub link</small></span>
+              <span>
+                <strong>{demoMode ? 'Open demo repository' : 'Connect a repo'}</strong>
+                <small>{demoMode ? demoRepository.name : 'Paste a GitHub link'}</small>
+              </span>
               <ArrowUpRight className="repo-action-icon" size={16} />
             </button>
           ) : (
@@ -195,7 +202,12 @@ function Sidebar({
 }
 
 export default function App() {
-  const [workspace, setWorkspace] = useState(readWorkspace);
+  const [isGuest, setIsGuest] = useState(false);
+  return isGuest ? <Workspace /> : <Login onGuest={() => setIsGuest(true)} />;
+}
+
+function Workspace() {
+  const [workspace, setWorkspace] = useState(emptyWorkspace);
   const [connection, setConnection] = useState('checking');
   const [connectOpen, setConnectOpen] = useState(false);
   const [statuses, setStatuses] = useState({});
@@ -217,14 +229,6 @@ export default function App() {
   const chat = workspace.chats.find((item) => item.id === workspace.chatId && item.repoId === repo?.id);
   const status = statuses[repo?.id];
   const messages = chat?.messages ?? [];
-
-  useEffect(() => {
-    try {
-      localStorage.setItem(storageKey, JSON.stringify(workspace));
-    } catch {
-      // The active workspace remains usable when storage is full.
-    }
-  }, [workspace]);
 
   async function checkConnection(signal) {
     setConnection('checking');
@@ -302,6 +306,14 @@ export default function App() {
 
   function openConnect() {
     setMobileOpen(false);
+    if (demoMode) {
+      setWorkspace((previous) => ({
+        ...previous,
+        repos: [demoRepository],
+        repoId: demoRepository.id,
+      }));
+      return;
+    }
     setConnectOpen(true);
   }
 
@@ -428,10 +440,10 @@ export default function App() {
             <span className="topbar-name" title={repo?.name}>{repo?.name ?? 'Repository chat'}</span>
             {repo && <RepoBadge status={status} />}
           </div>
-          {!demoMode && <button className="topbar-connect" type="button" onClick={openConnect}>
+          {(!demoMode || !repo) && <button className="topbar-connect" type="button" onClick={openConnect}>
             {repo ? <Plus size={16} /> : <FolderGit2 size={16} />}
-            <span>{repo ? 'Add repo' : 'Connect repository'}</span>
-            {!repo && <ChevronDown className="connect-chevron" size={14} />}
+            <span>{demoMode ? 'Open demo repository' : repo ? 'Add repo' : 'Connect repository'}</span>
+            {!demoMode && !repo && <ChevronDown className="connect-chevron" size={14} />}
           </button>}
         </header>
         <div ref={conversationRef} className={'conversation' + (!messages.length ? ' empty-conversation' : '')}>

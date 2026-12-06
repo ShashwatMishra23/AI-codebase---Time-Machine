@@ -31,6 +31,27 @@ button { color: inherit; }
 svg { flex-shrink: 0; }
 p { margin: 0; }
 
+.login-page {
+  display: grid;
+  place-items: center;
+  min-height: 100vh;
+  min-height: 100dvh;
+  padding: 24px;
+  background: radial-gradient(ellipse at top, var(--green-light), transparent 60%), var(--paper);
+}
+.login-card {
+  width: min(100%, 420px);
+  padding: clamp(24px, 6vw, 36px);
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: var(--surface);
+  box-shadow: 0 12px 36px #202a240d;
+}
+.login-card .brand-mark { width: 48px; height: 48px; }
+.login-card h1 { margin: 22px 0 9px; font-size: clamp(24px, 5vw, 30px); letter-spacing: -0.035em; }
+.login-card p { color: var(--muted); font-size: 14px; line-height: 1.55; }
+.login-card .login-guest { justify-content: space-between; width: 100%; margin-top: 24px; }
+
 .app-shell { display: grid; grid-template-columns: 268px minmax(0, 1fr); height: 100vh; height: 100dvh; }
 .sidebar {
   display: flex;

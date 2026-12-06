@@ -58,6 +58,41 @@ class ServerlessDemoTest(TestCase):
         self.assertEqual(source["file_path"], "Backend/app/services/chunk_parser.py")
         self.assertTrue(source["new_lines"])
 
+    def test_chunk_parser_diff_prefixes_are_reported_literally_with_exact_lines(self):
+        with patch.object(answer_model.httpx, "post") as provider:
+            response = self.client.post("/api/demo", json={
+                "question": "In commit 7196ce1, how does Backend/app/services/chunk_parser.py mark added, removed, "
+                            "and unchanged lines before building a chunk? Cite the lines that implement this.",
+            })
+        self.assertEqual(response.status_code, 200, response.text)
+        result = response.json()
+        self.assertEqual(result["status"], "answered")
+        self.assertIn("added lines with `+`, removed lines with `-`, and unchanged lines with a space", result["answer"])
+        source, = result["citations"]
+        self.assertTrue(source["commit_hash"].startswith("7196ce1"))
+        self.assertEqual(source["file_path"], "Backend/app/services/chunk_parser.py")
+        self.assertEqual(source["old_lines"], [])
+        self.assertEqual(source["new_lines"], [
+            {"start": 16, "end": 17}, {"start": 19, "end": 20}, {"start": 22, "end": 24},
+        ])
+        provider.assert_not_called()
+
+    def test_frontend_date_with_mount_evidence_cites_the_changed_render_call(self):
+        with patch.object(answer_model.httpx, "post") as provider:
+            response = self.client.post("/api/demo", json={
+                "question": "When was the React frontend first introduced in this repository? "
+                            "Cite the commit and the changed lines that show the React app being mounted.",
+            })
+        self.assertEqual(response.status_code, 200, response.text)
+        result = response.json()
+        self.assertEqual(result["status"], "answered")
+        self.assertIn("2026-12-05", result["answer"])
+        source, = result["citations"]
+        self.assertTrue(source["commit_hash"].startswith("95a1d0b"))
+        self.assertEqual(source["file_path"], "Frontend/src/main.jsx")
+        self.assertEqual(source["new_lines"], [{"start": 6, "end": 10}])
+        provider.assert_not_called()
+
     def test_model_quota_does_not_disable_diff_search(self):
         with (
             patch.dict(os.environ, {"GROQ_API_KEY": "fixture-key"}),
