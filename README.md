@@ -87,3 +87,12 @@ $gitSummariserPython = Join-Path $env:USERPROFILE '.venvs\gitsum\Scripts\python.
 The tests use temporary Git repositories and SQLite by default. They exercise real FAISS search with fixed vectors and simulated model responses, so they can run offline. Set `INDEX_TEST_DATABASE_URL` to a disposable PostgreSQL database to run the persistence and cited-answer tests against PostgreSQL as well. The tests create and populate index tables in that database.
 
 [Project architecture](docs/README.md)
+
+## Demo
+
+A 69-second walkthrough of Git indexing, a live Qwen answer, and a citation verified against the original diff on GitHub.
+
+https://github.com/user-attachments/assets/6998c033-5c87-4e34-8fc4-9b1bbeffb8c9
+
+
+
