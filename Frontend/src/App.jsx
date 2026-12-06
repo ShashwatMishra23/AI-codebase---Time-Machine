@@ -3,11 +3,16 @@ import {
   ArrowLeft, ArrowUpRight, BookOpen, Check, ChevronDown, CircleAlert, FolderGit2,
   GitBranch, Github, LoaderCircle, Menu, MessageSquare, Plus, RefreshCw, X,
 } from 'lucide-react';
-import { api, askPayload, repositoryFromInput, SAMPLE_REPOSITORY } from './api.js';
+import { api, askPayload, demoMode, demoRepository, repositoryFromInput, SAMPLE_REPOSITORY } from './api.js';
 import { Composer, Message, Thinking, Welcome } from './Chat.jsx';
 
-const storageKey = 'git-summariser-workspace-v1';
-const emptyWorkspace = { repos: [], chats: [], repoId: null, chatId: null };
+const storageKey = demoMode ? 'git-summariser-demo-v1' : 'git-summariser-workspace-v1';
+const emptyWorkspace = {
+  repos: demoMode ? [demoRepository] : [],
+  chats: [],
+  repoId: demoMode ? demoRepository.id : null,
+  chatId: null,
+};
 const emptyFilters = { file_path: '', commit_hash: '' };
 
 function readWorkspace() {
@@ -123,7 +128,7 @@ function Sidebar({
         <section className="side-section" aria-labelledby="repos-title">
           <div className="section-label">
             <h2 id="repos-title">Repositories</h2>
-            {workspace.repos.length > 0 && (
+            {!demoMode && workspace.repos.length > 0 && (
               <button type="button" className="icon-button small-icon" aria-label="Connect another repository" onClick={onConnect}><Plus size={16} /></button>
             )}
           </div>
@@ -149,7 +154,7 @@ function Sidebar({
             <div className="repo-info">
               {status?.search_available && <span>{status.commits_indexed} commits · {status.chunk_count} chunks</span>}
               {(indexError || status?.error) && <p role="status">{indexError || status.error}</p>}
-              {status && status.status !== 'unavailable' && (
+              {!demoMode && status && status.status !== 'unavailable' && (
                 <button type="button" className="text-button"
                   disabled={isIndexing(status) || indexRequested}
                   onClick={() => onIndex(repo, status.search_available)}>
@@ -176,8 +181,8 @@ function Sidebar({
         </section>
 
         <div className="sidebar-footer">
-          <a className="docs-link" href="/docs" target="_blank" rel="noreferrer">
-            <BookOpen size={16} /> API documentation <ArrowUpRight size={14} />
+          <a className="docs-link" href={demoMode ? demoRepository.url : '/docs'} target="_blank" rel="noreferrer">
+            <BookOpen size={16} /> {demoMode ? 'Source on GitHub' : 'API documentation'} <ArrowUpRight size={14} />
           </a>
           <button type="button" className="connection" onClick={onCheck} title="Check API connection">
             <span className={'connection-dot connection-' + connection} />
@@ -386,7 +391,7 @@ export default function App() {
       reply = {
         kind: 'error',
         text: error.message,
-        searchQuery: selectedMode === 'ask' && [502, 503, 504].includes(error.status) ? text : undefined,
+        searchQuery: selectedMode === 'ask' && [429, 502, 503, 504].includes(error.status) ? text : undefined,
       };
     } finally {
       const message = { id: crypto.randomUUID(), role: 'assistant', ...reply };
@@ -423,11 +428,11 @@ export default function App() {
             <span className="topbar-name" title={repo?.name}>{repo?.name ?? 'Repository chat'}</span>
             {repo && <RepoBadge status={status} />}
           </div>
-          <button className="topbar-connect" type="button" onClick={openConnect}>
+          {!demoMode && <button className="topbar-connect" type="button" onClick={openConnect}>
             {repo ? <Plus size={16} /> : <FolderGit2 size={16} />}
             <span>{repo ? 'Add repo' : 'Connect repository'}</span>
             {!repo && <ChevronDown className="connect-chevron" size={14} />}
-          </button>
+          </button>}
         </header>
         <div ref={conversationRef} className={'conversation' + (!messages.length ? ' empty-conversation' : '')}>
           {messages.length ? (

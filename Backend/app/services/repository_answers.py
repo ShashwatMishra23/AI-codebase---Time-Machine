@@ -1,13 +1,21 @@
+from __future__ import annotations
+
 import re
 from collections.abc import Callable
 from itertools import zip_longest
 from pathlib import PurePosixPath
+from typing import TYPE_CHECKING
 
-from app.schemas.answer_schema import Citation, LineRange, RepositoryAnswer, RepositoryQuestion
+from app.schemas.answer_schema import Citation, LineRange, ModelAnswer, RepositoryAnswer, RepositoryQuestion
 from app.schemas.chunkschema import Chunk
-from app.services import answer_model, git_parser
+from app.services import answer_model
 from app.services.chunk_parser import split_chunk
-from app.services.repository_indexer import RepositoryIndexer
+
+if TYPE_CHECKING:
+    from app.services.demo_history import DemoIndex
+    from app.services.repository_indexer import RepositoryIndexer
+
+    AnswerIndex = RepositoryIndexer | DemoIndex
 
 MAX_SOURCES = 8
 RETRIEVAL_LIMIT = 12
@@ -181,7 +189,7 @@ def _prepare_evidence(
 
 
 def _path_addition_answer(
-    repo_id: str, target: str, indexed_paths: list[str], indexer: RepositoryIndexer
+    repo_id: str, target: str, indexed_paths: list[str], indexer: AnswerIndex
 ) -> RepositoryAnswer | None:
     target = target.strip("`").removeprefix("./").rstrip("/")
     react = target.casefold() in {"react ui", "react frontend"}
@@ -201,7 +209,7 @@ def _path_addition_answer(
         return _insufficient("That name matches several paths. Use the full file or directory path.")
     path, = matching
     additions = indexer.store.path_additions(repo_id, path)
-    dates = git_parser.get_commit_dates(repo_id, list(additions))
+    dates = indexer.commit_dates(repo_id, list(additions))
     if not dates:
         return _insufficient("The index does not contain a dated addition for that path.")
     for commit in sorted(dates, key=lambda sha: (dates[sha], sha)):
@@ -218,7 +226,7 @@ def _path_addition_answer(
                     line.startswith("+") and REACT_IMPORT.search(line[1:]) for line in chunk.content.splitlines()
                 )):
                     continue
-                citations, _ = _prepare_evidence([chunk], git_parser.get_repository_source(repo_id))
+                citations, _ = _prepare_evidence([chunk], indexer.repository_source(repo_id))
                 if citations:
                     subject = f"React source addition in `{path}`" if react else f"addition for `{path}`"
                     return RepositoryAnswer(
@@ -237,7 +245,7 @@ def _addition_source_rank(file: PurePosixPath) -> tuple[int, int, str]:
 
 
 def _route_file_answer(
-    repo_id: str, route: str, reference: str, paths: tuple[str, ...], indexer: RepositoryIndexer
+    repo_id: str, route: str, reference: str, paths: tuple[str, ...], indexer: AnswerIndex
 ) -> RepositoryAnswer | None:
     commits = indexer.store.matching_commits(repo_id, reference)
     if len(commits) != 1:
@@ -259,7 +267,7 @@ def _route_file_answer(
     )]
     if not declarations:
         return None
-    citations, _ = _prepare_evidence(declarations, git_parser.get_repository_source(repo_id), matches=matches)
+    citations, _ = _prepare_evidence(declarations, indexer.repository_source(repo_id), matches=matches)
     added = [citation for citation in citations.values() if citation.new_lines]
     if not added:
         return None
@@ -272,7 +280,7 @@ def _route_file_answer(
 
 
 def _commit_evidence(
-    indexer: RepositoryIndexer, repo_id: str, references: list[str], paths: tuple[str, ...]
+    indexer: AnswerIndex, repo_id: str, references: list[str], paths: tuple[str, ...]
 ) -> list[Chunk]:
     groups = []
     for reference in references:
@@ -294,7 +302,8 @@ def _commit_evidence(
 
 
 def answer_repository_question(
-    repo_id: str, request: RepositoryQuestion, indexer: RepositoryIndexer
+    repo_id: str, request: RepositoryQuestion, indexer: AnswerIndex,
+    *, generate: Callable[[str, list[dict]], ModelAnswer] | None = None,
 ) -> RepositoryAnswer | None:
     if not indexer.status(repo_id).search_available:
         return None
@@ -330,7 +339,7 @@ def answer_repository_question(
         if references:
             return _insufficient("No changed lines matched that commit and the current filters in the selected repository.")
         return _insufficient()
-    citations, evidence = _prepare_evidence(chunks, git_parser.get_repository_source(repo_id))
+    citations, evidence = _prepare_evidence(chunks, indexer.repository_source(repo_id))
     if not evidence:
         return _insufficient()
 
@@ -345,7 +354,7 @@ def answer_repository_question(
         citations = {item["id"]: citations[item["id"]] for item in evidence}
         question = f"In one sentence, what changes related to {question!r} does the evidence show?"
 
-    dates = git_parser.get_commit_dates(repo_id, list(dict.fromkeys(item["commit_hash"] for item in evidence)))
+    dates = indexer.commit_dates(repo_id, list(dict.fromkeys(item["commit_hash"] for item in evidence)))
     for item in evidence:
         if date := dates.get(item["commit_hash"]):
             item["commit_date"] = date.isoformat()
@@ -363,7 +372,7 @@ def answer_repository_question(
             citations=[],
         )
     try:
-        generated = answer_model.generate_answer(question, evidence)
+        generated = (generate or answer_model.generate_answer)(question, evidence)
     except answer_model.AnswerModelError:
         if summary_requested:
             return _indexed_commit_summary(citations)

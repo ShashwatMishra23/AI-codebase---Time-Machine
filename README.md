@@ -26,6 +26,16 @@ docker compose -f compose.yaml -f compose.local-model.yaml up --build -d --wait 
 
 Open the same [React app](http://127.0.0.1:8081) and use **Ask**. Indexing and citations use the same repository data. Keep any provider keys in the root `.env` or in deployment secrets. Public `.env.example` files should contain placeholders only.
 
+## Deploy the public demo on Vercel
+
+The Vercel build opens on a pre-indexed snapshot of Codebase Timemachine. Visitors can search its diffs and ask live questions with Git citations. The function loads the snapshot from the deployment and uses [Groq's free-tier Qwen model](https://console.groq.com/docs/rate-limits) for generated answers. Groq's quota applies to live requests.
+
+1. Import this GitHub repository into a Vercel Hobby project. Leave the root directory at the repository root. The checked-in `vercel.json` builds React in demo mode and deploys the Python function.
+2. Create a key in [Groq Console](https://console.groq.com/keys) on its Free plan. Add it to the Vercel project's **Environment Variables** as `GROQ_API_KEY`. Store it in Vercel's server environment.
+3. Deploy and open the resulting URL in a private window. Ask **When was the frontend first introduced?** to verify the packaged history and **How does commit 7196ce1 turn parsed hunks into chunks in Backend/app/services/chunk_parser.py?** to verify the live model.
+
+To refresh the demo history after publishing new commits, run `git fetch origin` and run `python -m tools.export_demo` from `Backend` with the backend environment active. Commit the updated `Backend/data/demo-history.json.gz` and redeploy.
+
 ## Run from a clean checkout
 
 You'll need Python 3.13, Git, and Docker with Compose. The first indexing run downloads the MiniLM embedding model. Live answers also require an OpenAI API key.

@@ -1,0 +1,14 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": null,
+  "installCommand": "npm --prefix Frontend ci",
+  "buildCommand": "npm --prefix Frontend run build -- --mode demo",
+  "outputDirectory": "Frontend/dist",
+  "functions": {
+    "api/demo.py": {
+      "maxDuration": 30,
+      "includeFiles": "Backend/{app/**,data/demo-history.json.gz}",
+      "excludeFiles": "{Frontend/**,Backend/{tests,tools,repos,.venv}/**}"
+    }
+  }
+}
