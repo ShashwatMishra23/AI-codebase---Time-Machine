@@ -1,4 +1,10 @@
 export const SAMPLE_REPOSITORY = 'https://github.com/KasRoudra/simplecalculator';
+export const demoMode = import.meta.env?.MODE === 'demo';
+export const demoRepository = {
+  id: 'demo-timemachine',
+  name: 'Codebase Timemachine',
+  url: 'https://github.com/ShashwatMishra23/AI-codebase---Time-Machine',
+};
 
 export class ApiError extends Error {
   constructor(message, status) {
@@ -48,14 +54,20 @@ export function askPayload(question, filters, messages) {
 
 export const api = {
   async check(signal) {
+    if (demoMode) {
+      await request('/api/demo', { signal });
+      return;
+    }
     const schema = await request('/openapi.json', { signal });
     if (!schema.paths?.['/repo/upload']) throw new ApiError('The Git Summariser API is unavailable.');
   },
   upload: (url) => request('/repo/upload?' + new URLSearchParams({ url }), { method: 'POST' }),
-  status: (id, signal) => request(repoPath(id) + '/index', { signal }),
+  status: (id, signal) => request(demoMode ? '/api/demo' : repoPath(id) + '/index', { signal }),
   index: (id, refresh = false) => request(repoPath(id) + '/index' + (refresh ? '/refresh' : ''), { method: 'POST' }),
-  ask: (id, question) => request(repoPath(id) + '/ask', { method: 'POST', data: question }),
-  search: (id, q) => request(repoPath(id) + '/search?' + new URLSearchParams({ q, limit: '5' })),
+  ask: (id, question) => request(demoMode ? '/api/demo' : repoPath(id) + '/ask', { method: 'POST', data: question }),
+  search: (id, q) => request(demoMode
+    ? '/api/demo?' + new URLSearchParams({ q })
+    : repoPath(id) + '/search?' + new URLSearchParams({ q, limit: '5' })),
 };
 
 export function repositoryFromInput(input) {

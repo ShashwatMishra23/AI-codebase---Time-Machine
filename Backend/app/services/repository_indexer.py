@@ -1,4 +1,5 @@
 import logging
+from datetime import datetime
 from threading import Lock
 
 import numpy as np
@@ -44,6 +45,14 @@ class RepositoryIndexer:
     def status(self, repo_id: str) -> IndexStatus:
         with self._lock:
             return self._active.get(repo_id) or _saved_status(self.store.checkpoint(repo_id))
+
+    @staticmethod
+    def repository_source(repo_id: str) -> str:
+        return git_parser.get_repository_source(repo_id)
+
+    @staticmethod
+    def commit_dates(repo_id: str, commit_hashes: list[str]) -> dict[str, datetime]:
+        return git_parser.get_commit_dates(repo_id, commit_hashes)
 
     def enqueue(self, repo_id: str, *, refresh: bool = False) -> tuple[IndexStatus, bool]:
         with self._lock:
