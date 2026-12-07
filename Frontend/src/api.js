@@ -1,8 +1,7 @@
-export const SAMPLE_REPOSITORY = 'https://github.com/KasRoudra/simplecalculator';
 export const demoMode = import.meta.env?.MODE === 'demo';
 export const demoRepository = {
   id: 'demo-timemachine',
-  name: 'Codebase Timemachine',
+  name: 'Codebase Time Machine',
   url: 'https://github.com/ShashwatMishra23/AI-codebase---Time-Machine',
 };
 
@@ -39,6 +38,11 @@ async function request(path, { signal, method = 'GET', data } = {}) {
 }
 
 const repoPath = (id) => '/repo/' + encodeURIComponent(id);
+const usesDemoApi = (id) => demoMode || id === demoRepository.id;
+
+function demoPath(id, query = {}) {
+  return '/api/demo?' + new URLSearchParams({ project: id, ...query });
+}
 
 export function askPayload(question, filters, messages) {
   const file = filters.file_path.trim();
@@ -62,27 +66,31 @@ export const api = {
     if (!schema.paths?.['/repo/upload']) throw new ApiError('The Git Summariser API is unavailable.');
   },
   upload: (url) => request('/repo/upload?' + new URLSearchParams({ url }), { method: 'POST' }),
-  status: (id, signal) => request(demoMode ? '/api/demo' : repoPath(id) + '/index', { signal }),
+  status: (id, signal) => request(usesDemoApi(id) ? demoPath(id) : repoPath(id) + '/index', { signal }),
   index: (id, refresh = false) => request(repoPath(id) + '/index' + (refresh ? '/refresh' : ''), { method: 'POST' }),
-  ask: (id, question) => request(demoMode ? '/api/demo' : repoPath(id) + '/ask', { method: 'POST', data: question }),
-  search: (id, q) => request(demoMode
-    ? '/api/demo?' + new URLSearchParams({ q })
+  ask: (id, question) => request(usesDemoApi(id) ? demoPath(id) : repoPath(id) + '/ask', { method: 'POST', data: question }),
+  search: (id, q) => request(usesDemoApi(id)
+    ? demoPath(id, { q })
     : repoPath(id) + '/search?' + new URLSearchParams({ q, limit: '5' })),
 };
 
 export function repositoryFromInput(input) {
   const source = input.trim();
-  if (/^repo-[0-9a-f]{64}$/.test(source)) {
+  if (!demoMode && /^repo-[0-9a-f]{64}$/.test(source)) {
     return { id: source, name: source.slice(0, 17) + '…' };
   }
   try {
     const url = new URL(source);
-    const slug = url.pathname.match(/^\/([\w.-]+)\/([\w.-]+)\/?$/);
+    const slug = url.pathname.match(/^\/([a-z\d](?:[a-z\d-]{0,37}[a-z\d])?)\/([a-z\d_.-]{1,104})\/?$/i);
     if (url.origin === 'https://github.com' && slug && !url.search && !url.hash && !url.username && !url.password) {
-      return { url: source, name: slug[1] + '/' + slug[2].replace(/\.git$/, '') };
+      const name = slug[1] + '/' + slug[2].replace(/\.git$/i, '');
+      const canonical = 'https://github.com/' + name.toLowerCase();
+      if (canonical === demoRepository.url.toLowerCase()) return demoRepository;
+      if (demoMode) return { id: name.toLowerCase(), url: canonical, name };
+      return { url: source, name };
     }
   } catch {
     // A malformed URL gets the same actionable message as an unsupported source.
   }
-  throw new Error('Enter a GitHub repository URL or a repository ID returned by the API.');
+  throw new Error(demoMode ? 'Enter a public GitHub repository URL.' : 'Enter a GitHub repository URL or a repository ID returned by the API.');
 }

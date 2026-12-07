@@ -50,7 +50,20 @@ p { margin: 0; }
 .login-card .brand-mark { width: 48px; height: 48px; }
 .login-card h1 { margin: 22px 0 9px; font-size: clamp(24px, 5vw, 30px); letter-spacing: -0.035em; }
 .login-card p { color: var(--muted); font-size: 14px; line-height: 1.55; }
-.login-card .login-guest { justify-content: space-between; width: 100%; margin-top: 24px; }
+.login-actions { display: grid; gap: 8px; margin-top: 24px; }
+.login-actions button { justify-content: space-between; }
+.login-repository {
+  display: flex;
+  align-items: center;
+  padding: 9px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--green);
+  font-size: 13px;
+  font-weight: 650;
+}
+.login-repository:hover { background: var(--green-light); }
 
 .app-shell { display: grid; grid-template-columns: 268px minmax(0, 1fr); height: 100vh; height: 100dvh; }
 .sidebar {
@@ -103,24 +116,6 @@ p { margin: 0; }
   letter-spacing: 0.09em;
   text-transform: uppercase;
 }
-.repo-empty {
-  display: flex;
-  align-items: center;
-  width: 100%;
-  gap: 9px;
-  padding: 10px;
-  cursor: pointer;
-  text-align: left;
-  background: #f9f9f4;
-  border: 1px solid #e0e3da;
-  border-radius: 9px;
-}
-.repo-empty:hover { background: #eaf0e7; border-color: #c6d3c3; }
-.repo-icon { display: grid; place-items: center; width: 31px; height: 31px; color: var(--green); background: #e9efe4; border-radius: 7px; }
-.repo-empty strong, .repo-empty small { display: block; }
-.repo-empty strong { font-size: 12px; font-weight: 700; }
-.repo-empty small { margin-top: 2px; color: var(--muted); font-size: 11px; }
-.repo-action-icon { margin-left: auto; color: #69816f; }
 .repo-list, .chat-list { display: grid; gap: 2px; overflow: auto; }
 .repo-list { max-height: 134px; }
 .chat-list { flex: 1; align-content: start; }
@@ -384,7 +379,7 @@ p { margin: 0; }
 .connect-dialog p { color: var(--muted); font-size: 13px; line-height: 1.5; }
 .dialog-input { margin-top: 16px; }
 .dialog-input input { min-height: 42px; font-weight: 400; font-size: 13px; }
-.dialog-actions { display: flex; justify-content: space-between; gap: 10px; margin-top: 16px; }
+.dialog-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 16px; }
 .connect-dialog .form-error { display: flex; gap: 6px; align-items: center; margin-top: 8px; color: #9b4639; }
 .spin { animation: spin 1.25s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
@@ -406,7 +401,7 @@ p { margin: 0; }
   .sidebar-close, .menu-button { display: inline-grid !important; }
   .topbar { padding: 0 11px; gap: 8px; }
   .topbar-title { gap: 6px; }
-  .topbar-icon, .connect-chevron { display: none; }
+  .topbar-icon { display: none; }
   .topbar-connect { padding: 6px 8px; min-height: 32px; font-size: 11px; }
   .composer-area, .messages { padding-inline: 13px; }
   .composer-area { padding-bottom: 11px; }

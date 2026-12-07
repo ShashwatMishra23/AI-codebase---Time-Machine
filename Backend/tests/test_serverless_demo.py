@@ -7,12 +7,75 @@ import httpx
 from fastapi.testclient import TestClient
 
 from app.demo import app
-from app.services import answer_model
+from app.services import answer_model, github_projects
 
 
 class ServerlessDemoTest(TestCase):
     def setUp(self):
         self.client = self.enterContext(TestClient(app))
+
+    def test_fastapi_question_consistently_cites_the_first_indexed_import(self):
+        with patch.object(answer_model.httpx, "post") as provider:
+            replies = [
+                self.client.post("/api/demo", json={"question": question})
+                for question in ("when was fastapi added", "when was fastapi added", "When did FastAPI first appear?")
+            ]
+        provider.assert_not_called()
+        self.assertTrue(all(reply.status_code == 200 for reply in replies))
+        first, second, variation = (reply.json() for reply in replies)
+        self.assertEqual(first, second)
+        self.assertEqual(first["status"], "answered")
+        self.assertIn("2026-07-10", first["answer"])
+        source, = first["citations"]
+        self.assertEqual(source["commit_hash"], "1315a778ce7acaa0f0f4c6ad0643392a99652450")
+        self.assertEqual(source["file_path"], "Backend/app/main.py")
+        self.assertEqual(source["new_lines"], [{"start": 1, "end": 1}])
+        self.assertEqual(variation["citations"], first["citations"])
+
+    def test_added_project_uses_its_own_history_and_citations(self):
+        project = "example/timeline"
+        sha = "a" * 40
+
+        def github(request):
+            self.assertEqual(request.url.host, "api.github.com")
+            self.assertTrue(request.url.path.startswith(f"/repos/{project}/commits"))
+            if request.url.path.endswith("/commits"):
+                return httpx.Response(200, json=[{"sha": sha}])
+            self.assertTrue(request.url.path.endswith("/" + sha))
+            return httpx.Response(200, json={
+                "commit": {"message": "Add timeline search", "committer": {"date": "2026-12-01T00:00:00Z"}},
+                "files": [{
+                    "filename": "src/timeline.js",
+                    "status": "added",
+                    "patch": "@@ -0,0 +1,2 @@\n+export const timeline = [];\n+export const title = 'Timeline';",
+                }],
+            })
+
+        github_projects._load_project.cache_clear()
+        self.addCleanup(github_projects._load_project.cache_clear)
+        client = httpx.Client(
+            base_url=f"https://api.github.com/repos/{project}/",
+            transport=httpx.MockTransport(github),
+        )
+        with patch.object(github_projects.httpx, "Client", return_value=client) as github_client:
+            status = self.client.get("/api/demo", params={"project": project})
+            self.assertEqual(status.status_code, 200, status.text)
+            self.assertEqual(status.json()["indexed_head"], sha)
+            diffs = self.client.get("/api/demo", params={"project": project, "q": "timeline"})
+            self.assertEqual(diffs.json()[0]["chunk"]["file_path"], "src/timeline.js")
+            answer = self.client.post("/api/demo", params={"project": project}, json={
+                "question": "When was src/timeline.js first added?",
+            }).json()
+            self.assertEqual(answer["status"], "answered")
+            source, = answer["citations"]
+            self.assertEqual(source["commit_hash"], sha)
+            self.assertEqual(source["new_lines"], [{"start": 1, "end": 2}])
+            self.assertEqual(source["commit_url"], f"https://github.com/{project}/commit/{sha}")
+            bundled = self.client.post("/api/demo", json={"question": f"What did commit {sha} add?"}).json()
+            self.assertEqual(bundled["status"], "insufficient_evidence")
+            invalid = self.client.get("/api/demo", params={"project": "https://example.invalid/repository"})
+            self.assertEqual(invalid.status_code, 422)
+            github_client.assert_called_once()
 
     def test_public_snapshot_answers_dates_and_route_locations_without_a_model(self):
         with patch.object(answer_model.httpx, "post") as provider:

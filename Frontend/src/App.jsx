@@ -1,18 +1,27 @@
 import { useEffect, useRef, useState } from 'react';
 import {
-  ArrowLeft, ArrowUpRight, BookOpen, Check, ChevronDown, CircleAlert, FolderGit2,
+  ArrowLeft, ArrowUpRight, BookOpen, Check, CircleAlert, FolderGit2,
   GitBranch, Github, LoaderCircle, Menu, MessageSquare, Plus, RefreshCw, X,
 } from 'lucide-react';
-import { api, askPayload, demoMode, demoRepository, repositoryFromInput, SAMPLE_REPOSITORY } from './api.js';
+import { api, askPayload, demoMode, demoRepository, repositoryFromInput } from './api.js';
 import { Composer, Message, Thinking, Welcome } from './Chat.jsx';
 
-const emptyWorkspace = {
-  repos: [],
+const initialWorkspace = {
+  repos: [demoRepository],
   chats: [],
-  repoId: null,
+  repoId: demoRepository.id,
   chatId: null,
 };
 const emptyFilters = { file_path: '', commit_hash: '' };
+
+function activateRepository(workspace, repoId) {
+  if (workspace.repoId === repoId) return workspace;
+  return {
+    ...workspace,
+    repoId,
+    chatId: workspace.chats.find((chat) => chat.repoId === repoId)?.id ?? null,
+  };
+}
 
 function Login({ onGuest }) {
   return (
@@ -20,10 +29,15 @@ function Login({ onGuest }) {
       <section className="login-card" aria-labelledby="login-title">
         <span className="brand-mark"><GitBranch size={24} strokeWidth={1.9} aria-hidden="true" /></span>
         <h1 id="login-title">Welcome to Git Summariser</h1>
-        <p>Guest sessions reset on refresh. Repositories you open and chats you start won’t be restored.</p>
-        <button className="primary-button login-guest" type="button" onClick={onGuest}>
-          Continue as guest <ArrowUpRight size={16} aria-hidden="true" />
-        </button>
+        <p>Both options open a guest session. Added projects and chats reset on refresh.</p>
+        <div className="login-actions">
+          <button className="primary-button" type="button" onClick={() => onGuest('demo')}>
+            Try the demo repo <ArrowUpRight size={16} aria-hidden="true" />
+          </button>
+          <button className="login-repository" type="button" onClick={() => onGuest('repository')}>
+            Add your own repo <Plus size={16} aria-hidden="true" />
+          </button>
+        </div>
       </section>
     </main>
   );
@@ -88,19 +102,18 @@ function ConnectDialog({ onClose, onConnect }) {
           <span className="dialog-icon"><FolderGit2 size={22} /></span>
           <button type="button" className="icon-button" aria-label="Close" disabled={busy} onClick={dismiss}><X size={20} /></button>
         </div>
-        <h2 id="connect-title">Connect a repository</h2>
-        <p>Paste a public GitHub URL to index its history, or reuse a repository ID from Swagger.</p>
+        <h2 id="connect-title">Add a repository project</h2>
+        <p>{demoMode
+          ? 'Paste a public GitHub URL to explore the latest six commits.'
+          : 'Paste a public GitHub URL to index its history, or reuse a repository ID from Swagger.'}</p>
         <label className="dialog-input">
-          Repository URL or ID
+          {demoMode ? 'Repository URL' : 'Repository URL or ID'}
           <input autoFocus type="text" autoComplete="off" value={input} disabled={busy}
             placeholder="https://github.com/owner/repository"
             onChange={(event) => { setInput(event.target.value); setError(''); }} />
         </label>
         {error && <p className="form-error" role="alert"><CircleAlert size={16} />{error}</p>}
         <div className="dialog-actions">
-          <button className="text-button" type="button" disabled={busy} onClick={() => setInput(SAMPLE_REPOSITORY)}>
-            <Github size={16} /> Use sample repo
-          </button>
           <button type="submit" className="primary-button" disabled={busy || !input.trim()}>
             {busy ? <><LoaderCircle className="spin" size={16} /> Connecting…</> : <>Connect <ArrowUpRight size={16} /></>}
           </button>
@@ -114,7 +127,7 @@ function Sidebar({
   workspace, repo, status, indexError, connection, onCheck, onNew, onConnect, onRepo, onChat,
   onIndex, indexRequested, mobileOpen, onClose,
 }) {
-  const filtered = workspace.chats.filter((chat) => chat.repoId === repo?.id);
+  const filtered = workspace.chats.filter((chat) => chat.repoId === workspace.repoId);
   return (
     <>
       {mobileOpen && <button className="sidebar-overlay" aria-label="Close sidebar" onClick={onClose} />}
@@ -131,37 +144,24 @@ function Sidebar({
 
         <section className="side-section" aria-labelledby="repos-title">
           <div className="section-label">
-            <h2 id="repos-title">Repositories</h2>
-            {!demoMode && workspace.repos.length > 0 && (
-              <button type="button" className="icon-button small-icon" aria-label="Connect another repository" onClick={onConnect}><Plus size={16} /></button>
-            )}
+            <h2 id="repos-title">Projects</h2>
+            <button type="button" className="icon-button small-icon" aria-label="Add repository project" onClick={onConnect}><Plus size={16} /></button>
           </div>
-          {workspace.repos.length === 0 ? (
-            <button type="button" className="repo-empty" onClick={onConnect}>
-              <span className="repo-icon"><FolderGit2 size={18} /></span>
-              <span>
-                <strong>{demoMode ? 'Open demo repository' : 'Connect a repo'}</strong>
-                <small>{demoMode ? demoRepository.name : 'Paste a GitHub link'}</small>
-              </span>
-              <ArrowUpRight className="repo-action-icon" size={16} />
-            </button>
-          ) : (
-            <div className="repo-list">
-              {workspace.repos.map((item) => (
-                <button type="button" key={item.id} className={'repo-row' + (item.id === repo?.id ? ' selected' : '')}
-                  aria-pressed={item.id === repo?.id} onClick={() => onRepo(item.id)}>
-                  <Github size={16} />
-                  <span title={item.name}>{item.name}</span>
-                  {item.id === repo?.id && <Check size={15} />}
-                </button>
-              ))}
-            </div>
-          )}
+          <div className="repo-list">
+            {workspace.repos.map((item) => (
+              <button type="button" key={item.id} className={'repo-row' + (item.id === repo?.id ? ' selected' : '')}
+                aria-pressed={item.id === repo?.id} onClick={() => onRepo(item.id)}>
+                <Github size={16} />
+                <span title={item.name}>{item.name}</span>
+                {item.id === repo?.id && <Check size={15} />}
+              </button>
+            ))}
+          </div>
           {repo && (
             <div className="repo-info">
               {status?.search_available && <span>{status.commits_indexed} commits · {status.chunk_count} chunks</span>}
               {(indexError || status?.error) && <p role="status">{indexError || status.error}</p>}
-              {!demoMode && status && status.status !== 'unavailable' && (
+              {!demoMode && repo.id !== demoRepository.id && status && status.status !== 'unavailable' && (
                 <button type="button" className="text-button"
                   disabled={isIndexing(status) || indexRequested}
                   onClick={() => onIndex(repo, status.search_available)}>
@@ -174,7 +174,7 @@ function Sidebar({
         </section>
 
         <section className="side-section recent-section" aria-labelledby="chats-title">
-          <div className="section-label"><h2 id="chats-title">Recent chats</h2></div>
+          <div className="section-label"><h2 id="chats-title">Project chats</h2></div>
           {filtered.length ? (
             <div className="chat-list">
               {filtered.map((chat) => (
@@ -202,14 +202,14 @@ function Sidebar({
 }
 
 export default function App() {
-  const [isGuest, setIsGuest] = useState(false);
-  return isGuest ? <Workspace /> : <Login onGuest={() => setIsGuest(true)} />;
+  const [guestEntry, setGuestEntry] = useState(null);
+  return guestEntry ? <Workspace startWithConnect={guestEntry === 'repository'} /> : <Login onGuest={setGuestEntry} />;
 }
 
-function Workspace() {
-  const [workspace, setWorkspace] = useState(emptyWorkspace);
+function Workspace({ startWithConnect }) {
+  const [workspace, setWorkspace] = useState(initialWorkspace);
   const [connection, setConnection] = useState('checking');
-  const [connectOpen, setConnectOpen] = useState(false);
+  const [connectOpen, setConnectOpen] = useState(startWithConnect);
   const [statuses, setStatuses] = useState({});
   const [pollVersion, setPollVersion] = useState(0);
   const [indexRequests, setIndexRequests] = useState({});
@@ -226,7 +226,7 @@ function Workspace() {
   const endRef = useRef(null);
   const submitting = useRef(false);
   const repo = workspace.repos.find((item) => item.id === workspace.repoId);
-  const chat = workspace.chats.find((item) => item.id === workspace.chatId && item.repoId === repo?.id);
+  const chat = workspace.chats.find((item) => item.id === workspace.chatId && item.repoId === workspace.repoId);
   const status = statuses[repo?.id];
   const messages = chat?.messages ?? [];
 
@@ -285,7 +285,7 @@ function Workspace() {
 
   function selectRepo(id) {
     if (id !== repo?.id) {
-      setWorkspace((previous) => ({ ...previous, repoId: id, chatId: null }));
+      setWorkspace((previous) => activateRepository(previous, id));
       resetComposer();
     }
     setMobileOpen(false);
@@ -298,22 +298,21 @@ function Workspace() {
   }
 
   function newChat() {
-    setWorkspace((previous) => ({ ...previous, chatId: null }));
+    const id = crypto.randomUUID();
+    setWorkspace((previous) => {
+      const emptyChat = previous.chats.find((item) => item.repoId === previous.repoId && !item.messages.length);
+      if (emptyChat) return { ...previous, chatId: emptyChat.id };
+      const thread = { id, repoId: previous.repoId, title: 'New chat', messages: [] };
+      return { ...previous, chatId: id, chats: [thread, ...previous.chats] };
+    });
     resetComposer();
+    setMode('ask');
     setMobileOpen(false);
     questionRef.current?.focus();
   }
 
   function openConnect() {
     setMobileOpen(false);
-    if (demoMode) {
-      setWorkspace((previous) => ({
-        ...previous,
-        repos: [demoRepository],
-        repoId: demoRepository.id,
-      }));
-      return;
-    }
     setConnectOpen(true);
   }
 
@@ -334,25 +333,23 @@ function Workspace() {
   async function connect(input) {
     const source = repositoryFromInput(input);
     const id = source.id ?? await api.upload(source.url);
-    if (source.id) await api.status(id);
+    if (source.id) {
+      const currentStatus = await api.status(id);
+      setStatuses((previous) => ({ ...previous, [id]: currentStatus }));
+    }
     const item = { id, name: source.name, url: source.url };
     setWorkspace((previous) => {
       const existing = previous.repos.find((entry) => entry.id === id);
       const connected = item.url || !existing ? item : existing;
-      return {
+      return activateRepository({
         ...previous,
-        repos: [connected, ...previous.repos.filter((entry) => entry.id !== id)],
-        repoId: id,
-        chatId: previous.repoId === id ? previous.chatId : null,
-      };
+        repos: existing ? previous.repos.map((entry) => entry.id === id ? connected : entry) : [...previous.repos, connected],
+      }, id);
     });
-    if (repo && repo.id !== id) {
-      setFilters(emptyFilters);
-      setShowFilters(false);
-    }
+    if (repo?.id !== id) resetComposer();
     setConnectOpen(false);
     setNotice('');
-    await runIndex(item);
+    if (!demoMode && id !== demoRepository.id) await runIndex(item);
   }
 
   async function send(question, selectedMode = mode) {
@@ -379,7 +376,7 @@ function Workspace() {
     setWorkspace((previous) => {
       const existing = previous.chats.find((item) => item.id === chatId);
       const thread = existing
-        ? { ...existing, messages: [...existing.messages, userMessage] }
+        ? { ...existing, title: existing.messages.length ? existing.title : text, messages: [...existing.messages, userMessage] }
         : { id: chatId, repoId: repo.id, title: text, messages: [userMessage] };
       return { ...previous, chatId, chats: [thread, ...previous.chats.filter((item) => item.id !== chatId)] };
     });
@@ -440,11 +437,10 @@ function Workspace() {
             <span className="topbar-name" title={repo?.name}>{repo?.name ?? 'Repository chat'}</span>
             {repo && <RepoBadge status={status} />}
           </div>
-          {(!demoMode || !repo) && <button className="topbar-connect" type="button" onClick={openConnect}>
-            {repo ? <Plus size={16} /> : <FolderGit2 size={16} />}
-            <span>{demoMode ? 'Open demo repository' : repo ? 'Add repo' : 'Connect repository'}</span>
-            {!demoMode && !repo && <ChevronDown className="connect-chevron" size={14} />}
-          </button>}
+          <button className="topbar-connect" type="button" onClick={openConnect}>
+            <Plus size={16} />
+            <span>Add repo</span>
+          </button>
         </header>
         <div ref={conversationRef} className={'conversation' + (!messages.length ? ' empty-conversation' : '')}>
           {messages.length ? (
@@ -454,7 +450,7 @@ function Workspace() {
               <div ref={endRef} />
             </section>
           ) : (
-            <Welcome onSuggestion={(question) => { setMode('ask'); setDraft(question); setNotice(''); questionRef.current?.focus(); }} />
+            <Welcome hasChat={Boolean(chat)} onSuggestion={(question) => { setMode('ask'); setDraft(question); setNotice(''); questionRef.current?.focus(); }} />
           )}
         </div>
         <Composer
