@@ -5,7 +5,9 @@ from fastapi.responses import JSONResponse
 from sqlalchemy import URL
 from sqlalchemy.exc import SQLAlchemyError
 
+from app.demo import router as demo_router
 from app.routes import index, repo
+from app.services.answer_model import generate_answer
 from app.services.index_store import IndexDatabaseUnavailable, IndexStore, configured_database_url
 from app.services.repository_indexer import RepositoryIndexer
 
@@ -21,6 +23,7 @@ def create_app(database_url: URL | str | None = None) -> FastAPI:
             store.close()
 
     app = FastAPI(lifespan=lifespan)
+    app.state.demo_generate = generate_answer
 
     @app.get("/healthz", include_in_schema=False)
     def health(request: Request) -> dict[str, str]:
@@ -37,6 +40,7 @@ def create_app(database_url: URL | str | None = None) -> FastAPI:
 
     app.include_router(repo.router)
     app.include_router(index.router)
+    app.include_router(demo_router)
     return app
 
 

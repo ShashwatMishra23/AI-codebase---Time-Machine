@@ -20,10 +20,12 @@ def _terms(text: str) -> set[str]:
 
 
 class DemoIndex:
-    """Read-only history bundled with the public demo deployment."""
+    """Searchable read-only history for a single project."""
 
-    def __init__(self, snapshot: dict):
+    def __init__(self, snapshot: dict, repo_id: str = DEMO_REPO_ID, source: str = DEMO_REPO_URL):
         self.store = self
+        self.repo_id = repo_id
+        self.source = source
         self.head = snapshot["head"]
         self.dates = {sha: datetime.fromisoformat(value) for sha, value in snapshot["dates"].items()}
         self.chunks = [Chunk.model_validate(chunk) for chunk in snapshot["chunks"]]
@@ -38,7 +40,7 @@ class DemoIndex:
             self.term_counts.update(terms | labels)
 
     def status(self, repo_id: str) -> IndexStatus:
-        if repo_id != DEMO_REPO_ID:
+        if repo_id != self.repo_id:
             return IndexStatus(status="not_indexed")
         return IndexStatus(
             status="ready", search_available=True, indexed_head=self.head,
@@ -46,22 +48,28 @@ class DemoIndex:
         )
 
     def repository_source(self, repo_id: str) -> str:
-        return DEMO_REPO_URL if repo_id == DEMO_REPO_ID else ""
+        return self.source if repo_id == self.repo_id else ""
 
     def commit_dates(self, repo_id: str, commit_hashes: list[str]) -> dict[str, datetime]:
-        return {sha: self.dates[sha] for sha in commit_hashes if sha in self.dates} if repo_id == DEMO_REPO_ID else {}
+        return {sha: self.dates[sha] for sha in commit_hashes if sha in self.dates} if repo_id == self.repo_id else {}
 
     def file_paths(self, repo_id: str) -> list[str]:
-        return sorted({chunk.file_path for chunk in self.chunks}) if repo_id == DEMO_REPO_ID else []
+        return sorted({chunk.file_path for chunk in self.chunks}) if repo_id == self.repo_id else []
+
+    def chunks_mentioning(self, repo_id: str, file_paths: tuple[str, ...], text: str) -> list[Chunk]:
+        if repo_id != self.repo_id:
+            return []
+        paths = set(file_paths)
+        return [chunk for chunk in self.chunks if chunk.file_path in paths and text in chunk.content.lower()]
 
     def matching_commits(self, repo_id: str, prefix: str) -> list[str]:
-        return [sha for sha in self.by_commit if sha.startswith(prefix)][:2] if repo_id == DEMO_REPO_ID else []
+        return [sha for sha in self.by_commit if sha.startswith(prefix)][:2] if repo_id == self.repo_id else []
 
     def commit_chunks(
         self, repo_id: str, commit_hash: str, file_paths: tuple[str, ...], limit: int | None,
         *, content_contains: str | None = None,
     ) -> list[dict]:
-        if repo_id != DEMO_REPO_ID:
+        if repo_id != self.repo_id:
             return []
         chunks = [
             chunk.model_dump() for chunk in self.by_commit.get(commit_hash, [])
@@ -72,14 +80,14 @@ class DemoIndex:
 
     def path_additions(self, repo_id: str, path: str) -> dict[str, list[str]]:
         additions: dict[str, set[str]] = {}
-        if repo_id == DEMO_REPO_ID:
+        if repo_id == self.repo_id:
             for chunk in self.chunks:
                 if chunk.change_type == "added" and (chunk.file_path == path or chunk.file_path.startswith(path + "/")):
                     additions.setdefault(chunk.commit_hash, set()).add(chunk.file_path)
         return {sha: sorted(paths) for sha, paths in additions.items()}
 
     def search(self, repo_id: str, query: str, limit: int, *, file_paths: tuple[str, ...] = ()) -> list[dict]:
-        if repo_id != DEMO_REPO_ID:
+        if repo_id != self.repo_id:
             return []
         words = _terms(query)
         ranked = []

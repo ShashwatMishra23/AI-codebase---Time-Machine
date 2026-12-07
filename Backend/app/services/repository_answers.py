@@ -334,6 +334,64 @@ def _addition_source_rank(file: PurePosixPath) -> tuple[int, int, str]:
     return (0 if is_code else 1, entry_rank, file.as_posix())
 
 
+def _python_package_date(
+    repo_id: str, target: str, indexed_paths: list[str], indexer: AnswerIndex,
+) -> RepositoryAnswer | None:
+    label = target.strip("`")
+    package = label.lower()
+    if not re.fullmatch(r"[a-z][a-z0-9_-]{1,79}", package):
+        return None
+    package_parts = re.split(r"[-_]+", package)
+    requirement = re.compile(r"^" + r"[-_.]+".join(map(re.escape, package_parts)) + r"(?=\s*(?:[<>=!~;@\[#]|$))", re.I)
+    module = re.escape("_".join(package_parts))
+    import_from = re.compile(rf"^from\s+{module}(?:\.\w+)*\s+import\b", re.I)
+    import_name = re.compile(rf"^{module}(?:\.\w+)*(?:\s+as\s+\w+)?$", re.I)
+
+    requirements = {
+        path for path in indexed_paths
+        if PurePosixPath(path).match("requirements*.txt") or PurePosixPath(path).match("requirements/*.txt")
+    }
+    files = tuple(path for path in indexed_paths if path in requirements or path.endswith(".py"))
+    if not files:
+        return None
+
+    def matches(line: str, path: str) -> bool:
+        code = line.strip()
+        if path in requirements:
+            return bool(requirement.match(code))
+        if import_from.match(code):
+            return True
+        return code.startswith("import ") and any(
+            import_name.fullmatch(name.strip()) for name in code[7:].partition("#")[0].split(",")
+        )
+
+    candidates = []
+    for chunk in indexer.store.chunks_mentioning(repo_id, files, package_parts[0]):
+        if any(line.startswith("+") and matches(line[1:], chunk.file_path) for line in chunk.content.splitlines()):
+            candidates.append(chunk)
+    dates = indexer.commit_dates(repo_id, list(dict.fromkeys(chunk.commit_hash for chunk in candidates)))
+    ordered = sorted(
+        (chunk for chunk in candidates if chunk.commit_hash in dates),
+        key=lambda chunk: (dates[chunk.commit_hash], chunk.commit_hash, chunk.file_path not in requirements,
+                           chunk.file_path, chunk.new_start),
+    )
+    for chunk in ordered:
+        citations, _ = _prepare_evidence(
+            [chunk], indexer.repository_source(repo_id), matches=lambda line: matches(line, chunk.file_path),
+        )
+        source = next((citation for citation in citations.values() if citation.new_lines), None)
+        if source:
+            kind = "a dependency declaration" if chunk.file_path in requirements else "a Python import"
+            date = dates[chunk.commit_hash].date().isoformat()
+            return RepositoryAnswer(
+                status="answered",
+                answer=f"The earliest indexed evidence for `{label}` is {kind} in "
+                       f"`{source.file_path}` on {date}, in commit `{source.commit_hash[:7]}`. [{source.id}]",
+                citations=[source],
+            )
+    return None
+
+
 def _route_file_answer(
     repo_id: str, route: str, reference: str, paths: tuple[str, ...], indexer: AnswerIndex
 ) -> RepositoryAnswer | None:
@@ -407,6 +465,8 @@ def answer_repository_question(
                 if answer := _path_addition_answer(
                     repo_id, match[1], indexed_paths, indexer, show_mount=bool(mount_followup),
                 ):
+                    return answer
+                if not mount_followup and (answer := _python_package_date(repo_id, match[1], indexed_paths, indexer)):
                     return answer
                 break
     paths = _file_paths(request, indexed_paths)

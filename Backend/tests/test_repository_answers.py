@@ -128,6 +128,23 @@ class RepositoryAnswersTest(TestCase):
         self.assertNotIn(self.beta_commit, {item["commit_hash"] for item in evidence})
         self.query_embed.assert_called_once()
 
+    def test_python_dependency_date_cites_exact_requirements_line(self):
+        with Repo(self.repos / self.alpha_id) as repo:
+            commit = self.commit_file(
+                repo, "requirements/dev.txt",
+                "example-extra==1.2\n# Install the test dependencies\nexample_lib[tools]>=2\n",
+                "Add dependencies for development",
+            )
+        self.assertEqual(self.client.post(f"/repo/{self.alpha_id}/index/refresh").status_code, 202)
+        answer = self.ask("When was example-lib added?")
+        self.assertEqual(answer["status"], "answered")
+        source, = answer["citations"]
+        self.assertEqual(source["commit_hash"], commit)
+        self.assertEqual(source["file_path"], "requirements/dev.txt")
+        self.assertEqual(source["new_lines"], [{"start": 3, "end": 3}])
+        self.assertFalse(self.calls)
+        self.query_embed.assert_not_called()
+
         self.ask("What changed in this repository?")
         evidence = self.calls[-1]["evidence"]
         self.assertIn("config.py", {item["file_path"] for item in evidence})

@@ -6,6 +6,7 @@ from sqlalchemy import URL, func, make_url, or_, update
 from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, create_engine, select
 
+from app.schemas.chunkschema import Chunk
 from app.schemas.index_records import IndexedChunk, RepositoryIndex
 from app.schemas.Repository import Repository
 
@@ -116,6 +117,15 @@ class IndexStore:
                 .where(IndexedChunk.repository_id == repo_id)
                 .distinct()
             ).all())
+
+    def chunks_mentioning(self, repo_id: str, file_paths: tuple[str, ...], text: str) -> list[Chunk]:
+        statement = select(IndexedChunk.payload).where(
+            IndexedChunk.repository_id == repo_id,
+            IndexedChunk.payload["file_path"].as_string().in_(file_paths),
+            func.lower(IndexedChunk.payload["content"].as_string()).contains(text, autoescape=True),
+        )
+        with self._session() as session:
+            return [Chunk.model_validate(payload) for payload in session.exec(statement)]
 
     def path_additions(self, repo_id: str, path: str) -> dict[str, list[str]]:
         file_path = IndexedChunk.payload["file_path"].as_string()

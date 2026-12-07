@@ -10,7 +10,7 @@ const suggestions = [
   { icon: Braces, label: 'Understand a decision', question: 'What reasons for recent changes are documented in the commit history?' },
 ];
 
-export function Welcome({ onSuggestion }) {
+export function Welcome({ hasChat, onSuggestion }) {
   return (
     <section className="welcome" aria-label="Start a chat">
       <div className="hero-art" aria-hidden="true">
@@ -21,7 +21,7 @@ export function Welcome({ onSuggestion }) {
         </div>
         <span className="hero-dot" />
       </div>
-      <h1>Ask your <em>repository.</em></h1>
+      <h1>{hasChat ? 'New chat' : <>Ask your <em>repository.</em></>}</h1>
       <p>Follow the changes in your codebase and see the commits behind every answer.</p>
       <div className="suggestions" aria-label="Suggested questions">
         {suggestions.map(({ icon: Icon, label, question }) => (

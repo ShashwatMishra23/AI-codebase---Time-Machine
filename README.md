@@ -28,7 +28,7 @@ Open the same [React app](http://127.0.0.1:8081) and use **Ask**. Indexing and c
 
 ## Deploy the public demo on Vercel
 
-The Vercel build opens on a pre-indexed snapshot of Codebase Timemachine. Visitors can search its diffs and ask live questions with Git citations. The function loads the snapshot from the deployment and uses [Groq's free-tier Qwen model](https://console.groq.com/docs/rate-limits) for generated answers. Groq's quota applies to live requests.
+The Vercel build opens the pre-indexed Codebase Time Machine project after guest entry. Visitors can add a public GitHub repository as another project and start multiple chats per project. Added projects use text diffs from up to six recent commits and are subject to GitHub API limits. A refresh starts a new guest session with only the demo project. The function uses [Groq's free-tier Qwen model](https://console.groq.com/docs/rate-limits) for generated answers.
 
 1. Import this GitHub repository into a Vercel Hobby project. Leave the root directory at the repository root. The checked-in `vercel.json` builds React in demo mode and deploys the Python function.
 2. Create a key in [Groq Console](https://console.groq.com/keys) on its Free plan. Add it to the Vercel project's **Environment Variables** as `GROQ_API_KEY`. Store it in Vercel's server environment.

@@ -19,6 +19,7 @@ RUN python -m pip install --no-cache-dir --index-url https://download.pytorch.or
 COPY alembic.ini ./
 COPY migrations/ migrations/
 COPY app/ app/
+COPY data/demo-history.json.gz data/demo-history.json.gz
 
 RUN useradd --create-home --uid 10001 appuser \
     && mkdir -p /app/repos /app/model-cache \
